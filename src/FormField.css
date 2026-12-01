@@ -1,0 +1,63 @@
+.form-field {
+  position: relative;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 3px;
+}
+
+.form-field-wide {
+  grid-column: 1 / -1;
+}
+
+.form-field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.field-help {
+  flex: none;
+}
+
+.field-help button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-500);
+  cursor: pointer;
+}
+
+.field-help button:hover,
+.field-help button[aria-expanded='true'] {
+  color: var(--brand-500);
+  background: var(--surface-soft);
+}
+
+.field-help button:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}
+
+.field-example {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: 100%;
+  inset-inline-end: 0;
+  width: min(100%, 18rem);
+  padding: 8px 10px;
+  border: 1px solid var(--brand-700);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--ink-700);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  line-height: 1.4;
+}

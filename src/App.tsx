@@ -1,32 +1,35 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  Calculator,
-  Banknote,
-  CalendarClock,
-  ChevronRight,
   CircleDollarSign,
-  FileLock2,
-  FileText,
-  LayoutDashboard,
-  LockKeyhole,
-  Mail,
   MessageCircle,
   Copy,
-  AtSign,
   Phone,
   Plus,
   Printer,
   Search,
   ShieldCheck,
   Trash2,
-  UserRoundCheck,
+  Wallet,
+  X,
 } from 'lucide-react'
 import './App.css'
-import { isSupabaseConfigured, supabase, supabaseConfig } from './lib/supabase'
+import './ContractsWorkspace.css'
+import { ContractPagination } from './ContractPagination'
+import { ContractReceiptsDialog } from './ContractReceiptsDialog'
+import { ContractReport } from './ContractReport'
+import { contractFinancials, createLocalInterestReceipts, formatReceiptCents, formatReceiptDay, monthlyPaymentDates, normalizeReceipt, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, sumReceipts, validatePayment } from './contractReceipts'
+import type { ContractPayment, ContractReceipt, ReceiptRow } from './contractReceipts'
+import { FormField } from './FormField'
+import { WorkspaceNavigation } from './Navigation'
+import { FinancialDashboard } from './FinancialDashboard'
+import { WorkspaceFooter } from './WorkspaceFooter'
+import { useWorkspaceView } from './workspaceRoutes'
+import { isSupabaseConfigured, supabase } from './lib/supabase'
 import type { Session } from '@supabase/supabase-js'
 
-type ContractStatus = 'active' | 'paused' | 'overdue'
+type OpenContractStatus = 'active' | 'paused' | 'overdue'
+type ContractStatus = OpenContractStatus | 'closed'
 type ContractDuration = 'indefinite' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | '11' | '12'
 type ContractTab = 'all' | 'monthly' | ContractStatus
 type DateFilterMode = 'all' | 'day' | 'month' | 'year'
@@ -40,15 +43,19 @@ type Contract = {
   documentNumber: string
   email: string
   phone: string
+  address?: string
   value: string
   date: string
   status: ContractStatus
   duration: ContractDuration
   interestPercent: number
+  receipts: ContractReceipt[]
+  statusEvents?: { id: number; date: string; status: ContractStatus }[]
 }
 
 type Tenant = {
   id: string
+  ownerId: string
   name: string
   subscriptionStatus: 'pending_payment' | 'trialing' | 'active' | 'past_due' | 'canceled'
 }
@@ -59,7 +66,7 @@ type AuthForm = {
   organizationName: string
 }
 
-type ContractForm = Omit<Contract, 'id'>
+type ContractForm = Omit<Contract, 'id' | 'address' | 'status' | 'receipts'> & { address: string; status: OpenContractStatus }
 
 type FormErrors = Partial<Record<keyof ContractForm, string>>
 
@@ -71,8 +78,10 @@ type OperationRow = {
   status: ContractStatus
   duration_months: number | null
   duration_indefinite: boolean | null
-  due_date: string
+  due_date: string | null
   client_id: string
+  contract_receipts?: ReceiptRow[] | null
+  operation_status_events?: { id: number; effective_date: string; status: ContractStatus }[] | null
   clients:
     | {
         full_name: string
@@ -95,6 +104,7 @@ type MembershipRow = {
     | {
         id: string
         name: string
+        owner_id: string
         subscriptions:
           | {
               status: Tenant['subscriptionStatus']
@@ -104,6 +114,7 @@ type MembershipRow = {
     | {
         id: string
         name: string
+        owner_id: string
         subscriptions:
           | {
               status: Tenant['subscriptionStatus']
@@ -143,6 +154,7 @@ const emptyForm: ContractForm = {
   documentNumber: '',
   email: '',
   phone: '',
+  address: '',
   value: '',
   date: '',
   status: 'active',
@@ -162,10 +174,11 @@ const contractStatusLabels: Record<ContractStatus, string> = {
   active: 'Ativo',
   paused: 'Pausado',
   overdue: 'Inadimplente',
+  closed: 'Encerrado',
 }
 
 const contractDurationOptions: { label: string; value: ContractDuration }[] = [
-  { label: 'Tempo indeterminado', value: 'indefinite' },
+  { label: 'Sem prazo', value: 'indefinite' },
   ...Array.from({ length: 12 }, (_, index) => {
     const value = String(index + 1) as ContractDuration
     return { label: `${value}x`, value }
@@ -213,11 +226,13 @@ function loadContracts() {
       documentNumber: contract.documentNumber ?? '',
       email: contract.email ?? '',
       phone: contract.phone ?? '',
+      address: contract.address,
       value: contract.value ?? '',
       date: contract.date ?? '',
       status: contract.status ?? 'active',
       duration: contract.duration ?? 'indefinite',
       interestPercent: Number(contract.interestPercent ?? 30),
+      receipts: Array.isArray(contract.receipts) ? contract.receipts : [],
     }))
   } catch {
     return []
@@ -249,12 +264,56 @@ function formatCurrencyAmount(value: number) {
   })
 }
 
-function getReceivableAmount(contract: Contract) {
-  const principal = parseCurrencyValue(contract.value)
-  return principal * (1 + Number(contract.interestPercent || 0) / 100)
+type ContractPage = {
+  page: number
+  total: number
+  counts: Partial<Record<ContractTab, number>>
+  closed_paid_cents: number
+  rows: OperationRow[]
 }
 
-function getNextContractStatus(status: ContractStatus): ContractStatus {
+function mapOperation(operation: OperationRow): Contract {
+  const client = Array.isArray(operation.clients) ? operation.clients[0] : operation.clients
+  return {
+    id: operation.code,
+    operationId: operation.id,
+    clientId: operation.client_id,
+    clientName: client?.full_name ?? '',
+    documentNumber: client?.document_number ?? '',
+    email: client?.email ?? '',
+    phone: client?.phone ?? '',
+    value: formatCurrencyAmount(Number(operation.principal_amount)),
+    date: operation.due_date ?? '',
+    status: operation.status,
+    interestPercent: Number(operation.interest_percentage ?? 30),
+    receipts: (operation.contract_receipts ?? []).map(normalizeReceipt),
+    statusEvents: operation.operation_status_events?.map(({ id, effective_date, status }) => ({ id, date: effective_date, status })),
+    duration: operation.duration_indefinite ? 'indefinite' : String(operation.duration_months ?? 1) as ContractDuration,
+  }
+}
+
+function getReceiptTerms(contract: Pick<Contract, 'value' | 'interestPercent' | 'date' | 'receipts'>) {
+  return {
+    startDate: contract.date,
+    principalCents: Math.round(parseCurrencyValue(contract.value) * 100),
+    ratePercent: contract.interestPercent,
+    receipts: contract.receipts,
+  }
+}
+
+function getInterestAmount(contract: Contract) {
+  return contractFinancials(getReceiptTerms(contract)).interest30 / 100
+}
+
+function getReceiptsInPeriod(contract: Contract, mode: DateFilterMode, value: string) {
+  if (mode === 'all' || !value) return contract.receipts
+  const prefix = mode === 'year' ? value.slice(0, 4) : value.slice(0, 7)
+  return contract.receipts.filter((receipt) => mode === 'day' && receipt.date
+    ? receipt.date === value
+    : receipt.month.startsWith(prefix))
+}
+
+function getNextContractStatus(status: OpenContractStatus): OpenContractStatus {
   if (status === 'active') {
     return 'paused'
   }
@@ -266,7 +325,7 @@ function getNextContractStatus(status: ContractStatus): ContractStatus {
   return 'active'
 }
 
-function getStatusActionLabel(status: ContractStatus) {
+function getStatusActionLabel(status: OpenContractStatus) {
   return {
     active: 'P',
     paused: 'I',
@@ -290,6 +349,10 @@ function getContractMonthIndex(contract: Contract) {
 }
 
 function getPeriodCycleCount(contract: Contract, mode: DateFilterMode, value: string, tab: ContractTab) {
+  if (contract.status === 'closed') {
+    if (mode === 'all' || !value) return 1
+    return getReceiptsInPeriod(contract, mode, value).length ? 1 : 0
+  }
   if (!contract.date) {
     return 0
   }
@@ -322,13 +385,6 @@ function getPeriodCycleCount(contract: Contract, mode: DateFilterMode, value: st
   }
 
   return 1
-}
-
-function getCurrentMonthLabel() {
-  return new Intl.DateTimeFormat('pt-BR', {
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date())
 }
 
 function onlyDigits(value: string) {
@@ -438,7 +494,7 @@ function isValidBrazilPhone(value: string) {
 }
 
 function displayInfo(value: string) {
-  return value.trim() || 'Sem informacao'
+  return value.trim() || 'Sem informação'
 }
 
 function getWhatsAppPhone(value: string) {
@@ -476,26 +532,76 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(value))
 }
 
+function getAccountDisplayName(session: Session | null, baseName: string | undefined) {
+  if (!session) return undefined
+  const profile = session.user.user_metadata ?? {}
+  const firstAndLastName = [profile.first_name, profile.last_name]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .map((part) => part.trim())
+    .join(' ')
+  const displayName = [profile.full_name, firstAndLastName, profile.name, baseName]
+    .find((name): name is string => typeof name === 'string' && name.trim().length > 0 && !name.includes('@'))
+  return displayName?.trim() || 'Minha conta'
+}
+
 function App() {
-  const [contracts, setContracts] = useState<Contract[]>(loadContracts)
+  const [contracts, setContracts] = useState<Contract[]>(() => isSupabaseConfigured ? [] : loadContracts())
+  const [analyticsContracts, setAnalyticsContracts] = useState<Contract[]>([])
+  const [analyticsReady, setAnalyticsReady] = useState(false)
+  const portfolioContracts = isSupabaseConfigured ? analyticsContracts : contracts
   const [form, setForm] = useState<ContractForm>(emptyForm)
+  const [initialSettlement, setInitialSettlement] = useState<{ date: string; interest: string } | null>(null)
+  const today = paymentCalendar().dateKey
+  const agreementFinancials = contractFinancials(getReceiptTerms({ ...form, receipts: [] }))
+  const [includeReceivedInterest, setIncludeReceivedInterest] = useState(true)
+  const [receivedInterestCutoff, setReceivedInterestCutoff] = useState('')
+  const clientDialog = useRef<HTMLDialogElement>(null)
+  const clientDetailsRequest = useRef<AbortController | null>(null)
+  const [clientDetails, setClientDetails] = useState<Contract | null>(null)
+  const [addressMessage, setAddressMessage] = useState('')
   const [formErrors, setFormErrors] = useState<FormErrors>({})
   const [authMode, setAuthMode] = useState<AuthMode>('sign-in')
   const [authForm, setAuthForm] = useState<AuthForm>(emptyAuthForm)
   const [session, setSession] = useState<Session | null>(null)
   const [tenant, setTenant] = useState<Tenant | null>(null)
+  const [clearingBase, setClearingBase] = useState(false)
+  const [deletingContractId, setDeletingContractId] = useState<string | null>(null)
+  const [contractsRevision, setContractsRevision] = useState(0)
+  const ownsSelectedBase = !isSupabaseConfigured || Boolean(tenant && tenant.ownerId === session?.user.id)
+  const lastHistoryDay = initialSettlement?.date && initialSettlement.date < today ? initialSettlement.date : today
+  const historyThrough = receivedInterestCutoff && receivedInterestCutoff < lastHistoryDay ? receivedInterestCutoff : lastHistoryDay
+  const showInterestHistory = ownsSelectedBase && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
+  const historyDates = showInterestHistory ? monthlyPaymentDates(form.date, historyThrough, form.duration) : []
+  const historyTotal = historyDates.length * agreementFinancials.interest30
+  const recordHistory = includeReceivedInterest && historyDates.length > 0
+  const settledInterest = initialSettlement ? parseReceiptValue(initialSettlement.interest) : 0
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured)
   const [query, setQuery] = useState('')
+  const [serverQuery, setServerQuery] = useState('')
   const [contractTab, setContractTab] = useState<ContractTab>('all')
   const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>('all')
   const [dateFilterValue, setDateFilterValue] = useState('')
-  const [currentPage, setCurrentPage] = useState(1)
+  const [requestedPage, setCurrentPage] = useState(1)
+  const [serverPage, setServerPage] = useState<ContractPage | null>(null)
+  const [loadingContractPage, setLoadingContractPage] = useState(false)
+  const [receiptsContractId, setReceiptsContractId] = useState<string | null>(null)
+  const receiptsContract = contracts.find(({ id }) => id === receiptsContractId)
+  const allowExistingHistory = Boolean(ownsSelectedBase && receiptsContract && receiptsContract.status !== 'closed' && !receiptsContract.receipts.length && receiptsContract.interestPercent > 0)
   const [pendingAccess, setPendingAccess] = useState<PendingAccessRow[]>([])
-  const [calculatorOpen, setCalculatorOpen] = useState(false)
-  const [calculatorValue, setCalculatorValue] = useState('')
-  const [systemMessage, setSystemMessage] = useState('Base zerada e pronta para cadastro.')
+  const [systemMessage, setSystemMessage] = useState('')
   const brandLogoPath = `${import.meta.env.BASE_URL}brand/mts-appjus-logo.png`
   const isAppAdmin = session?.user.email?.toLowerCase() === contactEmail
+  const workspaceView = useWorkspaceView(isAppAdmin)
+  const workspaceHeading = useRef<HTMLHeadingElement>(null)
+  const intakeHeading = useRef<HTMLHeadingElement>(null)
+  const agreementAttempt = useRef<{ key: string; id: string } | null>(null)
+  const submittingAgreement = useRef(false)
+  const [savingAgreement, setSavingAgreement] = useState(false)
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+    workspaceHeading.current?.focus({ preventScroll: true })
+  }, [workspaceView.id])
 
   const loadPendingAccess = useCallback(async () => {
     if (!supabase || !isAppAdmin) {
@@ -565,7 +671,7 @@ function App() {
 
     const { data, error } = await supabase
       .from('tenant_members')
-      .select('tenant_id, tenants(id, name, subscriptions(status))')
+      .select('tenant_id, tenants(id, name, owner_id, subscriptions(status))')
       .eq('user_id', currentSession.user.id)
       .order('created_at', { ascending: true })
       .limit(1)
@@ -582,7 +688,7 @@ function App() {
       setTenant(null)
       setSystemMessage(
         currentUserIsAdmin
-          ? 'Acesso master liberado. Use o painel para autorizar clientes.'
+          ? 'Use Liberar acessos para autorizar clientes.'
           : 'Usuario autenticado sem empresa vinculada. Crie uma conta nova ou solicite convite.',
       )
       return null
@@ -592,6 +698,7 @@ function App() {
     const nextTenant: Tenant = {
       id: tenantData.id,
       name: tenantData.name,
+      ownerId: tenantData.owner_id,
       subscriptionStatus: subscription?.status ?? 'trialing',
     }
 
@@ -616,6 +723,8 @@ function App() {
       if (!nextSession) {
         setTenant(null)
         setContracts([])
+        setAnalyticsContracts([])
+        setAnalyticsReady(false)
       } else {
         void loadTenant(nextSession)
       }
@@ -624,65 +733,88 @@ function App() {
     return () => listener.subscription.unsubscribe()
   }, [])
 
+  const usesServerPagination = isSupabaseConfigured && workspaceView.id === 'contratos'
+
   useEffect(() => {
+    if (!isSupabaseConfigured) return
+    const timer = window.setTimeout(() => setServerQuery(query.trim()), 180)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  useEffect(() => {
+    const request = new AbortController()
     async function loadSupabaseContracts() {
-      if (!isSupabaseConfigured || !supabase || !session || !tenant) {
-        return
-      }
+      if (!isSupabaseConfigured || !supabase || !session || !tenant) return
 
-      const { data, error } = await supabase
-        .from('operations')
-        .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, clients(full_name, document_number, email, phone)')
-        .eq('tenant_id', tenant.id)
-        .order('created_at', { ascending: false })
+      if (usesServerPagination) {
+        setLoadingContractPage(true)
+        const { data, error } = await supabase.rpc('list_contract_page', {
+          p_tenant_id: tenant.id,
+          p_page: requestedPage,
+          p_tab: contractTab,
+          p_date_mode: dateFilterMode,
+          p_date: dateFilterValue,
+          p_search: serverQuery,
+        }).abortSignal(request.signal)
+        if (request.signal.aborted) return
 
-      if (error) {
-        setSystemMessage('Supabase configurado, mas nao foi possivel carregar o banco. Usando dados locais.')
-        return
-      }
-
-      const nextContracts = ((data ?? []) as OperationRow[]).map((operation) => {
-        const client = Array.isArray(operation.clients) ? operation.clients[0] : operation.clients
-        return {
-          id: operation.code,
-          operationId: operation.id,
-          clientId: operation.client_id,
-          clientName: client?.full_name ?? '',
-          documentNumber: client?.document_number ?? '',
-          email: client?.email ?? '',
-          phone: client?.phone ?? '',
-          value: Number(operation.principal_amount).toLocaleString('pt-BR', {
-            style: 'currency',
-            currency: 'BRL',
-          }),
-          date: operation.due_date,
-          status: operation.status,
-          interestPercent: Number(operation.interest_percentage ?? 30),
-          duration: operation.duration_indefinite
-            ? 'indefinite'
-            : String(operation.duration_months ?? 1) as ContractDuration,
+        const result = data as ContractPage | null
+        setLoadingContractPage(false)
+        if (error || !result || !Array.isArray(result.rows)) {
+          setSystemMessage('Não foi possível carregar a página de contratos.')
+          setServerPage(null)
+          setContracts([])
+          return
         }
-      })
+        setServerPage(result)
+        setContracts(result.rows.map(mapOperation))
+        return
+      }
 
-      setContracts(nextContracts)
-      window.localStorage.setItem(storageKey, JSON.stringify(nextContracts))
-      setSystemMessage('Contratos carregados do Supabase.')
+      if (workspaceView.id !== 'dashboard' && workspaceView.id !== 'relatorio') return
+      setAnalyticsReady(false)
+      const operationRows: OperationRow[] = []
+      const pageSize = 500
+      for (let offset = 0; !request.signal.aborted; offset += pageSize) {
+        const { data, error } = await supabase
+          .from('operations')
+          .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, clients(full_name, document_number, email, phone), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount), operation_status_events(id, effective_date, status)')
+          .eq('tenant_id', tenant.id)
+          .order('created_at', { ascending: false })
+          .order('id')
+          .range(offset, offset + pageSize - 1)
+          .abortSignal(request.signal)
+
+        if (request.signal.aborted) return
+        if (error) {
+          setSystemMessage('Não foi possível carregar os contratos.')
+          return
+        }
+
+        const page = (data ?? []) as OperationRow[]
+        operationRows.push(...page)
+        if (page.length < pageSize) break
+      }
+      setAnalyticsContracts(operationRows.map(mapOperation))
+      setAnalyticsReady(true)
     }
 
     void loadSupabaseContracts()
-  }, [session, tenant])
+    return () => request.abort()
+  }, [session, tenant, contractsRevision, workspaceView.id, usesServerPagination, requestedPage, contractTab, dateFilterMode, dateFilterValue, serverQuery])
 
   useEffect(() => {
-    void loadPendingAccess()
-  }, [loadPendingAccess])
+    if (workspaceView.id === 'liberacao') void loadPendingAccess()
+  }, [loadPendingAccess, workspaceView.id])
 
   const filteredContracts = useMemo(() => {
+    if (usesServerPagination) return contracts
     const normalizedQuery = query.trim().toLowerCase()
     const contractsByTab =
       contractTab === 'all'
         ? contracts
         : contractTab === 'monthly'
-          ? contracts.filter((contract) => getPeriodCycleCount(contract, 'all', '', 'monthly') > 0)
+          ? contracts.filter((contract) => contract.status !== 'closed' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0)
           : contracts.filter((contract) => contract.status === contractTab)
 
     const contractsByDate = contractsByTab.filter((contract) => {
@@ -699,6 +831,7 @@ function App() {
 
     return contractsByDate.filter((contract) =>
       [
+        contract.id,
         contract.clientName,
         contract.documentNumber,
         contract.email,
@@ -706,7 +839,7 @@ function App() {
         contract.value,
         contract.date,
         `${contract.interestPercent}%`,
-        formatCurrencyAmount(getReceivableAmount(contract)),
+        formatCurrencyAmount(getInterestAmount(contract)),
         contractStatusLabels[contract.status],
         formatDuration(contract.duration),
       ]
@@ -714,80 +847,29 @@ function App() {
         .toLowerCase()
         .includes(normalizedQuery),
     )
-  }, [contractTab, contracts, dateFilterMode, dateFilterValue, query])
+  }, [contractTab, contracts, dateFilterMode, dateFilterValue, query, usesServerPagination])
 
-  const totalPages = Math.max(1, Math.ceil(filteredContracts.length / contractsPerPage))
-  const pagedContracts = filteredContracts.slice((currentPage - 1) * contractsPerPage, currentPage * contractsPerPage)
-  const filteredContractsTotal = useMemo(
-    () =>
-      filteredContracts.reduce(
-        (total, contract) =>
-          total + getReceivableAmount(contract) * getPeriodCycleCount(contract, dateFilterMode, dateFilterValue, contractTab),
-        0,
-      ),
-    [contractTab, dateFilterMode, dateFilterValue, filteredContracts],
-  )
-  const filteredContractsPrincipalTotal = useMemo(
-    () =>
-      filteredContracts.reduce(
-        (total, contract) =>
-          total + parseCurrencyValue(contract.value) * getPeriodCycleCount(contract, dateFilterMode, dateFilterValue, contractTab),
-        0,
-      ),
-    [contractTab, dateFilterMode, dateFilterValue, filteredContracts],
-  )
-  const filteredContractsCycleCount = useMemo(
-    () =>
-      filteredContracts.reduce(
-        (total, contract) => total + getPeriodCycleCount(contract, dateFilterMode, dateFilterValue, contractTab),
-        0,
-      ),
-    [contractTab, dateFilterMode, dateFilterValue, filteredContracts],
-  )
-  const currentMonthLabel = useMemo(getCurrentMonthLabel, [])
-  const monthlyActiveReportContracts = useMemo(() => {
-    return contracts.filter(
-      (contract) => contract.status === 'active' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0,
-    )
-  }, [contracts])
-  const monthlyActiveReportTotal = useMemo(
-    () => monthlyActiveReportContracts.reduce((total, contract) => total + getReceivableAmount(contract), 0),
-    [monthlyActiveReportContracts],
-  )
+  const matchingCount = usesServerPagination ? serverPage?.total ?? 0 : filteredContracts.length
+  const baseCount = usesServerPagination ? serverPage?.counts.all ?? 0 : contracts.length
+  const totalPages = Math.max(1, Math.ceil(matchingCount / contractsPerPage))
+  const currentPage = usesServerPagination ? serverPage?.page ?? 1 : Math.min(requestedPage, totalPages)
 
   useEffect(() => {
-    setCurrentPage(1)
-  }, [contractTab, dateFilterMode, dateFilterValue, query])
+    if (!usesServerPagination) setCurrentPage((page) => Math.min(page, totalPages))
+  }, [totalPages, usesServerPagination])
 
-  const metrics = useMemo(
-    () => [
-      {
-        label: 'Contratos ativos',
-        value: String(contracts.filter((contract) => contract.status === 'active').length),
-        detail: 'Em acompanhamento',
-        icon: FileText,
-      },
-      {
-        label: 'Contratos pausados',
-        value: String(contracts.filter((contract) => contract.status === 'paused').length),
-        detail: 'Aguardando alteracao',
-        icon: Banknote,
-      },
-      {
-        label: 'Contratos inadimplentes',
-        value: String(contracts.filter((contract) => contract.status === 'overdue').length),
-        detail: 'Exigem acao juridica',
-        icon: CalendarClock,
-      },
-    ],
-    [contracts],
-  )
+  const pagedContracts = usesServerPagination ? filteredContracts : filteredContracts.slice((currentPage - 1) * contractsPerPage, currentPage * contractsPerPage)
+  const pageSearch = usesServerPagination ? serverQuery : query
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [contractTab, dateFilterMode, dateFilterValue, pageSearch])
 
   function persistContracts(nextContracts: Contract[], message = 'Alteracoes salvas no sistema.') {
     setContracts(nextContracts)
     if (!isSupabaseConfigured) {
       window.localStorage.setItem(storageKey, JSON.stringify(nextContracts))
     }
+    if (usesServerPagination) setContractsRevision((current) => current + 1)
     setSystemMessage(message)
   }
 
@@ -831,6 +913,7 @@ function App() {
     const nextTenant: Tenant = {
       id: tenantData.id,
       name: tenantData.name,
+      ownerId: currentSession.user.id,
       subscriptionStatus: 'pending_payment',
     }
     setTenant(nextTenant)
@@ -840,10 +923,11 @@ function App() {
   async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase) {
-      setSystemMessage('Supabase nao configurado para login online.')
+      setSystemMessage('O login está indisponível no momento.')
       return
     }
 
+    setSystemMessage('')
     setAuthLoading(true)
     if (authMode === 'sign-up') {
       const normalizedEmail = authForm.email.trim().toLowerCase()
@@ -898,11 +982,6 @@ function App() {
       if (!loadedTenant && data.session && !signingInAsAdmin) {
         await createTenantForUser(data.session, authForm.organizationName)
       }
-      setSystemMessage(
-        signingInAsAdmin
-          ? 'Acesso master liberado. Use o painel para autorizar clientes.'
-          : 'Login validado. Verificando liberacao de acesso.',
-      )
     }
 
     setAuthLoading(false)
@@ -1017,51 +1096,52 @@ function App() {
       return
     }
 
-    const localMatch = contracts.find((contract) => onlyDigits(contract.documentNumber) === documentDigits)
+    const localMatch = !isSupabaseConfigured && contracts.find((contract) => onlyDigits(contract.documentNumber) === documentDigits)
     if (localMatch) {
       setForm((current) => ({
         ...current,
         clientName: localMatch.clientName,
         email: localMatch.email,
         phone: localMatch.phone,
+        address: current.address || localMatch.address || '',
       }))
       setFormErrors((current) => ({ ...current, documentNumber: undefined }))
-      setSystemMessage('CPF/CNPJ encontrado na base local. Dados do cliente preenchidos.')
       return
     }
 
-    if (!isSupabaseConfigured || !supabase) {
+    if (!supabase || !tenant) {
       setFormErrors((current) => ({ ...current, documentNumber: undefined }))
-      setSystemMessage('CPF/CNPJ validado. Supabase nao configurado para consulta em rede.')
       return
     }
 
     const { data, error } = await supabase
       .from('clients')
-      .select('full_name, document_number, email, phone')
+      .select('full_name, document_number, email, phone, address')
+      .eq('tenant_id', tenant.id)
       .eq('document_digits', documentDigits)
+      .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle()
 
     if (error) {
-      setSystemMessage('CPF/CNPJ validado, mas a consulta no Supabase nao respondeu.')
+      setSystemMessage('CPF/CNPJ validado. Não foi possível consultar o cadastro.')
       return
     }
 
     if (!data) {
       setFormErrors((current) => ({ ...current, documentNumber: undefined }))
-      setSystemMessage('CPF/CNPJ valido e livre para novo cadastro.')
       return
     }
 
-    setForm((current) => ({
+    setForm((current) => onlyDigits(current.documentNumber) !== documentDigits ? current : ({
       ...current,
       clientName: data.full_name ?? current.clientName,
       documentNumber: formatDocument(data.document_number ?? current.documentNumber),
       email: data.email ?? current.email,
       phone: data.phone ?? current.phone,
+      address: current.address || data.address || '',
     }))
     setFormErrors((current) => ({ ...current, documentNumber: undefined }))
-    setSystemMessage('CPF/CNPJ encontrado na base Supabase. Dados do cliente preenchidos.')
   }
 
   async function lookupPhone(phone: string) {
@@ -1079,66 +1159,94 @@ function App() {
       return
     }
 
-    const localMatch = contracts.find((contract) => onlyDigits(contract.phone) === phoneDigits)
+    const localMatch = !isSupabaseConfigured && contracts.find((contract) => onlyDigits(contract.phone) === phoneDigits)
     if (localMatch) {
       setForm((current) => ({
         ...current,
         clientName: localMatch.clientName,
         documentNumber: localMatch.documentNumber,
         email: localMatch.email,
+        address: current.address || localMatch.address || '',
       }))
       setFormErrors((current) => ({ ...current, phone: undefined }))
-      setSystemMessage('Telefone encontrado na base local. Dados do cliente preenchidos.')
       return
     }
 
-    if (!isSupabaseConfigured || !supabase) {
+    if (!supabase || !tenant) {
       setFormErrors((current) => ({ ...current, phone: undefined }))
-      setSystemMessage('Telefone validado. Supabase nao configurado para consulta em rede.')
       return
     }
 
     const { data, error } = await supabase
       .from('clients')
-      .select('full_name, document_number, email, phone')
+      .select('full_name, document_number, email, phone, address')
+      .eq('tenant_id', tenant.id)
       .eq('phone_digits', phoneDigits)
+      .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle()
 
     if (error) {
-      setSystemMessage('Telefone validado, mas a consulta no Supabase nao respondeu.')
+      setSystemMessage('Telefone validado. Não foi possível consultar o cadastro.')
       return
     }
 
     if (!data) {
       setFormErrors((current) => ({ ...current, phone: undefined }))
-      setSystemMessage('Telefone valido e livre para novo cadastro.')
       return
     }
 
-    setForm((current) => ({
+    setForm((current) => onlyDigits(current.phone) !== phoneDigits ? current : ({
       ...current,
       clientName: data.full_name ?? current.clientName,
       documentNumber: formatDocument(data.document_number ?? current.documentNumber),
       email: data.email ?? current.email,
       phone: formatPhone(data.phone ?? current.phone),
+      address: current.address || data.address || '',
     }))
     setFormErrors((current) => ({ ...current, phone: undefined }))
-    setSystemMessage('Telefone encontrado na base Supabase. Dados do cliente preenchidos.')
+  }
+
+  async function openClientDetails(contract: Contract) {
+    clientDetailsRequest.current?.abort()
+    setClientDetails(contract)
+    setAddressMessage('')
+    clientDialog.current?.showModal()
+
+    if (!supabase || !tenant || !contract.clientId || contract.address !== undefined) return
+
+    const request = new AbortController()
+    clientDetailsRequest.current = request
+    setAddressMessage('Carregando endereço…')
+    const { data, error } = await supabase
+      .from('clients')
+      .select('address')
+      .eq('tenant_id', tenant.id)
+      .eq('id', contract.clientId)
+      .abortSignal(request.signal)
+      .maybeSingle()
+    if (request.signal.aborted) return
+
+    setClientDetails({ ...contract, address: data?.address ?? undefined })
+    setAddressMessage(error ? 'Não foi possível carregar o endereço.' : '')
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submittingAgreement.current) return
 
     const nextContract: Contract = {
       ...form,
-      id: `MTS-${String(contracts.length + 1).padStart(4, '0')}`,
+      receipts: [],
+      id: '',
       clientName: form.clientName.trim(),
       documentNumber: form.documentNumber.trim(),
       email: form.email.trim(),
       phone: form.phone.trim(),
+      address: form.address.trim(),
       value: form.value.trim(),
       date: form.date,
-      interestPercent: Number(form.interestPercent || 30),
+      interestPercent: form.interestPercent,
     }
 
     const nextErrors = validateForm(nextContract)
@@ -1147,83 +1255,274 @@ function App() {
       return
     }
 
+    const terms = getReceiptTerms(nextContract)
+    const paidInterest = settledInterest
+    if (initialSettlement) {
+      const enteredInterest = initialSettlement.interest.trim()
+      if (enteredInterest && paidInterest === 0 && !/^0+(?:[.,]0{1,2})?$/.test(enteredInterest)) {
+        setSystemMessage('Confira o valor dos juros recebidos na quitação.')
+        return
+      }
+      const paymentError = validatePayment(terms, {
+        date: initialSettlement.date, principalCents: terms.principalCents, interestCents: paidInterest, id: '',
+      }, today)
+      if (paymentError) {
+        setSystemMessage(paymentError)
+        return
+      }
+    }
+
     if (isSupabaseConfigured && supabase) {
       if (!tenant) {
         setSystemMessage('Selecione ou crie uma empresa antes de cadastrar contratos.')
         return
       }
 
-      const { data: client, error: clientError } = await supabase
-        .from('clients')
-        .insert({
-          tenant_id: tenant.id,
-          full_name: nextContract.clientName,
-          document_number: nextContract.documentNumber || null,
-          document_digits: onlyDigits(nextContract.documentNumber) || null,
-          email_domain: getEmailDomain(nextContract.email) || null,
-          email: nextContract.email || null,
-          phone_digits: onlyDigits(nextContract.phone) || null,
-          phone: nextContract.phone || null,
-        })
-        .select('id')
-        .single()
-
-      if (clientError) {
-        setSystemMessage('Nao foi possivel salvar o cliente no Supabase.')
-        return
+      const client = {
+        full_name: nextContract.clientName,
+        document_number: nextContract.documentNumber,
+        document_digits: onlyDigits(nextContract.documentNumber),
+        email_domain: getEmailDomain(nextContract.email),
+        email: nextContract.email,
+        phone_digits: onlyDigits(nextContract.phone),
+        phone: nextContract.phone,
+        address: nextContract.address,
       }
-
-      const amount = Number(nextContract.value.replace(/\D/g, '')) / 100
-      const { data: operation, error: operationError } = await supabase
-        .from('operations')
-        .insert({
-          tenant_id: tenant.id,
-          code: nextContract.id,
-          client_id: client.id,
-          principal_amount: amount,
-          status: nextContract.status,
-          risk: nextContract.status === 'overdue' ? 'high' : 'low',
-          guarantee_type: 'Contrato',
-          interest_percentage: nextContract.interestPercent,
-          duration_indefinite: nextContract.duration === 'indefinite',
-          duration_months: nextContract.duration === 'indefinite' ? null : Number(nextContract.duration),
-          due_date: nextContract.date,
-        })
-        .select('id')
-        .single()
-
-      if (operationError) {
-        setSystemMessage('Cliente salvo, mas contrato nao foi criado no Supabase.')
-        return
+      const agreement = {
+        principal_amount: parseCurrencyValue(nextContract.value),
+        status: nextContract.status,
+        interest_percentage: nextContract.interestPercent,
+        duration_indefinite: nextContract.duration === 'indefinite',
+        duration_months: nextContract.duration === 'indefinite' ? null : Number(nextContract.duration),
+        due_date: nextContract.date,
       }
+      const key = JSON.stringify([tenant.id, client, agreement, initialSettlement?.date, paidInterest, recordHistory ? historyThrough : null])
+      const attempt = agreementAttempt.current?.key === key
+        ? agreementAttempt.current
+        : { key, id: crypto.randomUUID() }
+      agreementAttempt.current = attempt
+      submittingAgreement.current = true
+      setSavingAgreement(true)
 
-      nextContract.clientId = client.id
-      nextContract.operationId = operation.id
+      try {
+        const params = {
+          p_tenant_id: tenant.id,
+          p_operation_id: attempt.id,
+          p_client: client,
+          p_agreement: agreement,
+        }
+        const { data, error } = recordHistory
+          ? await supabase.rpc('create_agreement_with_received_interest', {
+            ...params,
+            p_received_through: historyThrough,
+            p_settlement_date: initialSettlement?.date ?? null,
+            p_interest_paid: paidInterest / 100,
+          })
+          : initialSettlement
+          ? await supabase.rpc('create_settled_agreement', {
+            ...params,
+            p_settlement_date: initialSettlement.date,
+            p_interest_paid: paidInterest / 100,
+          })
+          : await supabase.rpc('create_agreement', params)
+        const saved = data as { id: string; client_id: string; code: string; status?: ContractStatus; receipts?: ReceiptRow[] } | null
+        if (error || !saved) {
+          setSystemMessage(error?.code === 'P0001' ? error.message : 'Não foi possível salvar o acordo. Tente novamente.')
+          return
+        }
+        nextContract.id = saved.code
+        nextContract.clientId = saved.client_id
+        nextContract.operationId = saved.id
+        if ((initialSettlement && saved.status !== 'closed') || ((initialSettlement || recordHistory) && !Array.isArray(saved.receipts))) {
+          setSystemMessage('Não foi possível confirmar os pagamentos. Tente salvar novamente.')
+          return
+        }
+        nextContract.status = saved.status ?? nextContract.status
+        nextContract.receipts = (saved.receipts ?? []).map(normalizeReceipt)
+        setContracts((current) => [nextContract, ...current.filter((contract) => contract.id !== saved.code)])
+        setContractsRevision((current) => current + 1)
+        setSystemMessage(initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
+        agreementAttempt.current = null
+      } catch {
+        setSystemMessage('Não foi possível confirmar o cadastro. Tente salvar novamente.')
+        return
+      } finally {
+        submittingAgreement.current = false
+        setSavingAgreement(false)
+      }
+    } else {
+      const sequence = contracts.reduce((max, contract) => Math.max(max, Number(/^MTS-(\d+)$/.exec(contract.id)?.[1]) || 0), 0)
+      nextContract.id = `MTS-${String(sequence + 1).padStart(4, '0')}`
+      if (recordHistory) nextContract.receipts = createLocalInterestReceipts(historyDates, agreementFinancials.interest30)
+      if (initialSettlement) {
+        const previousStatus = nextContract.status === 'closed' ? 'active' : nextContract.status
+        nextContract.status = 'closed'
+        nextContract.receipts.push({
+          id: crypto.randomUUID(),
+          date: initialSettlement.date,
+          month: initialSettlement.date.slice(0, 7),
+          createdAt: new Date().toISOString(),
+          principalCents: terms.principalCents,
+          interestCents: paidInterest,
+          kind: 'settlement',
+          previousStatus,
+        })
+      }
+      persistContracts([nextContract, ...contracts], initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
     }
 
-    persistContracts(
-      [nextContract, ...contracts],
-      isSupabaseConfigured ? 'Contrato salvo no Supabase.' : 'Contrato salvo localmente.',
-    )
+    setContractTab(initialSettlement ? 'closed' : 'all')
+    setDateFilterMode('all')
+    setDateFilterValue('')
+    setCurrentPage(1)
+    setQuery('')
     setForm(emptyForm)
+    setInitialSettlement(null)
+    setIncludeReceivedInterest(true)
+    setReceivedInterestCutoff('')
     setFormErrors({})
   }
 
-  async function removeContract(contract: Contract) {
-    if (isSupabaseConfigured && supabase && tenant && contract.operationId) {
-      await supabase.from('operations').delete().eq('id', contract.operationId).eq('tenant_id', tenant.id)
-      if (contract.clientId) {
-        await supabase.from('clients').delete().eq('id', contract.clientId).eq('tenant_id', tenant.id)
-      }
+  async function registerExistingHistory(start: string, through: string): Promise<string | undefined> {
+    if (!receiptsContract || !allowExistingHistory) return 'Contrato indisponível para registrar juros retroativos.'
+    const terms = getReceiptTerms(receiptsContract)
+    const dates = monthlyPaymentDates(start, through, receiptsContract.duration)
+    if (!dates.length || through > today) return 'Escolha um período com pelo menos um vencimento mensal.'
+
+    let receipts: ContractReceipt[]
+    if (isSupabaseConfigured) {
+      if (!supabase || !receiptsContract.operationId) return 'Contrato indisponível para registrar juros retroativos.'
+      const { data, error } = await supabase.rpc('register_existing_received_interest', {
+        p_operation_id: receiptsContract.operationId,
+        p_start_date: start,
+        p_received_through: through,
+      })
+      if (error) return error.code === 'P0001' ? error.message : 'Não foi possível registrar os juros retroativos.'
+      const result = data as { start_date: string; receipts: ReceiptRow[] } | null
+      if (!result || result.start_date !== start || !Array.isArray(result.receipts)) return 'Não foi possível confirmar os recebimentos.'
+      if (!result.receipts.length) return 'O período já foi registrado e seus pagamentos foram estornados. Use a carteira para lançar pagamentos.'
+      receipts = result.receipts.map(normalizeReceipt)
+    } else {
+      receipts = createLocalInterestReceipts(dates, contractFinancials(terms).interest30)
     }
 
-    persistContracts(contracts.filter((item) => item.id !== contract.id), 'Contrato removido.')
+    persistContracts(
+      contracts.map((contract) => contract.id === receiptsContract.id ? { ...contract, date: start, receipts } : contract),
+      'Juros retroativos registrados.',
+    )
+    return undefined
   }
 
-  async function updateContractStatus(contract: Contract, nextStatus: ContractStatus) {
-    if (contract.status === nextStatus) {
-      return
+  async function recordReceipt(payment: ContractPayment, correctionId?: string): Promise<string | undefined> {
+    if (!receiptsContract) return 'Selecione um contrato.'
+    const original = correctionId ? receiptsContract.receipts.find(({ id }) => id === correctionId) : undefined
+    if (correctionId && !original) return 'O pagamento já foi alterado. Atualize a página.'
+
+    const reversing = Boolean(original && payment.principalCents === 0 && payment.interestCents === 0)
+    const terms = getReceiptTerms(receiptsContract)
+    const correction = original ? planPaymentCorrection(terms, original, payment.principalCents) : undefined
+    const remainingReceipts = correction?.receipts ?? receiptsContract.receipts
+    const validation = reversing ? undefined : validatePayment(terms, payment, undefined, original)
+    if (validation) return validation
+
+    const statusBeforePayment = correction?.closing && !correction.retained
+      ? correction.closing.previousStatus ?? 'active'
+      : receiptsContract.status
+    const settlesBalance = !correction?.retained && payment.principalCents > 0
+      && payment.principalCents === (correction?.balance ?? remainingPrincipal(terms))
+    let status: ContractStatus = settlesBalance ? 'closed' : statusBeforePayment
+    let receipts: ContractReceipt[]
+
+    if (isSupabaseConfigured) {
+      if (!supabase || !receiptsContract.operationId || !tenant) return 'Contrato indisponível para registrar pagamentos.'
+      const params = {
+        p_operation_id: receiptsContract.operationId,
+        p_date: payment.date,
+        p_principal: payment.principalCents / 100,
+        p_interest: payment.interestCents / 100,
+        p_request_id: payment.id,
+      }
+      const { data, error } = original
+        ? await supabase.rpc('correct_contract_payment', { ...params, p_receipt_id: original.id })
+        : await supabase.rpc('record_contract_payment', params)
+      if (error) return error.code === 'P0001' ? error.message : 'Não foi possível registrar o pagamento.'
+      const result = data as { status: ContractStatus; receipts: ReceiptRow[] } | null
+      if (!result || !Array.isArray(result.receipts)) return 'Não foi possível confirmar o pagamento.'
+      status = result.status
+      receipts = result.receipts.map(normalizeReceipt)
+    } else {
+      receipts = reversing ? remainingReceipts : [...remainingReceipts, {
+        ...payment,
+        month: payment.date.slice(0, 7),
+        createdAt: new Date().toISOString(),
+        kind: settlesBalance ? 'settlement' : 'payment',
+        previousStatus: settlesBalance && statusBeforePayment !== 'closed' ? statusBeforePayment : undefined,
+      }]
     }
+
+    const statusChanged = status !== receiptsContract.status
+    const message = original
+      ? reversing ? 'Pagamento estornado.' : 'Pagamento corrigido.'
+      : statusChanged && status === 'closed' ? 'Quitação registrada.' : 'Pagamento registrado.'
+    persistContracts(
+      contracts.map((contract) => contract.id === receiptsContract.id ? { ...contract, receipts, status } : contract),
+      message,
+    )
+    if (statusChanged) {
+      setContractTab(status === 'closed' ? 'closed' : 'all')
+      setDateFilterMode('all')
+      setDateFilterValue('')
+    }
+    return undefined
+  }
+
+  async function removeContract(contract: Contract) {
+    if (deletingContractId || clearingBase) return
+    if (!ownsSelectedBase && (contract.receipts.length || contract.status === 'closed')) return
+    if (!window.confirm(`Apagar o contrato ${contract.id} de ${contract.clientName} e seu histórico de pagamentos? O cadastro do cliente também será excluído se ele não tiver outros contratos.\n\nA exclusão é definitiva.`)) return
+
+    setDeletingContractId(contract.id)
+    try {
+      if (isSupabaseConfigured) {
+        if (!supabase || !tenant || !contract.operationId) {
+          setSystemMessage('Contrato indisponível para exclusão.')
+          return
+        }
+        if (ownsSelectedBase) {
+          const { data, error } = await supabase.rpc('remove_contract_with_history', {
+            p_tenant_id: tenant.id,
+            p_operation_id: contract.operationId,
+          })
+          if (error || data !== true) {
+            setSystemMessage(error?.code === 'P0001' ? error.message : 'Não foi possível confirmar a exclusão do contrato.')
+            return
+          }
+        } else {
+          const { data, error } = await supabase.from('operations').delete().eq('id', contract.operationId).eq('tenant_id', tenant.id).select('id')
+          if (error || !data?.length) {
+            setSystemMessage('Não foi possível remover o contrato.')
+            return
+          }
+          if (contract.clientId) {
+            await supabase.from('clients').delete().eq('id', contract.clientId).eq('tenant_id', tenant.id)
+          }
+        }
+        setContracts((current) => current.filter(({ id }) => id !== contract.id))
+        setContractsRevision((current) => current + 1)
+        setSystemMessage('Contrato apagado.')
+      } else {
+        persistContracts(contracts.filter(({ id }) => id !== contract.id), 'Contrato apagado.')
+      }
+    } catch {
+      setSystemMessage('Não foi possível confirmar a exclusão. Atualize a lista antes de tentar novamente.')
+    } finally {
+      setDeletingContractId(null)
+    }
+  }
+
+  async function updateContractStatus(contract: Contract) {
+    if (contract.status === 'closed') return
+    const nextStatus = getNextContractStatus(contract.status)
 
     if (isSupabaseConfigured && supabase && tenant && contract.operationId) {
       const { error } = await supabase
@@ -1248,44 +1547,55 @@ function App() {
     )
   }
 
-  async function clearContracts() {
-    if (isSupabaseConfigured && supabase && tenant) {
-      await supabase.from('operations').delete().eq('tenant_id', tenant.id)
-      await supabase.from('clients').delete().eq('tenant_id', tenant.id)
-    }
+  async function clearContracts(scope: 'all' | 'open') {
+    if (!ownsSelectedBase || clearingBase || deletingContractId) return
 
-    persistContracts([], isSupabaseConfigured ? 'Base local e Supabase zerados.' : 'Base local zerada.')
+    const complete = scope === 'all'
+    const target = tenant ? `da empresa ${tenant.name}` : 'deste dispositivo'
+    const description = complete
+      ? `Apagar todos os clientes, contratos e históricos de pagamentos ${target}?`
+      : `Apagar todos os contratos em aberto e seus históricos de pagamentos ${target}? Os clientes e os contratos encerrados serão mantidos.`
+    if (!window.confirm(`${description}\n\nA exclusão é definitiva.`)) return
+
+    const success = complete ? 'Base completa apagada.' : 'Base em aberto apagada.'
+    setClearingBase(true)
+    try {
+      if (isSupabaseConfigured) {
+        if (!supabase || !tenant) return
+        const { data, error } = await supabase.rpc('clear_contract_base', { p_tenant_id: tenant.id, p_scope: scope })
+        if (error || !data) {
+          setSystemMessage(error?.code === 'P0001' ? error.message : 'Não foi possível confirmar a exclusão da base.')
+          return
+        }
+        setContracts((current) => complete ? [] : current.filter(({ status }) => status === 'closed'))
+        setContractsRevision((current) => current + 1)
+        setSystemMessage(success)
+      } else {
+        persistContracts(complete ? [] : contracts.filter(({ status }) => status === 'closed'), success)
+      }
+
+      setContractTab('all')
+      setDateFilterMode('all')
+      setDateFilterValue('')
+      setQuery('')
+      setCurrentPage(1)
+    } catch {
+      setSystemMessage('Não foi possível confirmar a exclusão. Atualize a lista antes de tentar novamente.')
+    } finally {
+      setClearingBase(false)
+    }
   }
 
   function printReport() {
-    setSystemMessage('Relatorio mensal de contratos ativos pronto para impressao.')
+    setSystemMessage('Relatório pronto para impressão.')
     window.setTimeout(() => window.print(), 100)
-  }
-
-  function appendCalculatorValue(value: string) {
-    setCalculatorValue((current) => `${current}${value}`)
-  }
-
-  function resolveCalculator() {
-    const expression = calculatorValue.replaceAll(',', '.').replaceAll('×', '*').replaceAll('÷', '/')
-    if (!expression || !/^[\d+\-*/().\s%]+$/.test(expression)) {
-      setCalculatorValue('Erro')
-      return
-    }
-
-    try {
-      const result = Function(`"use strict"; return (${expression})`)() as unknown
-      setCalculatorValue(typeof result === 'number' && Number.isFinite(result) ? String(result).replace('.', ',') : 'Erro')
-    } catch {
-      setCalculatorValue('Erro')
-    }
   }
 
   if (authLoading) {
     return (
       <main className="auth-shell">
         <section className="auth-card">
-          <img src={brandLogoPath} alt="MTS AppJus" />
+          <img className="auth-banner" src={brandLogoPath} alt="MTS AppJus" width={1721} height={624} />
           <strong>Carregando sua base segura...</strong>
         </section>
       </main>
@@ -1296,7 +1606,7 @@ function App() {
     return (
       <main className="auth-shell">
         <section className="auth-card">
-          <img src={brandLogoPath} alt="MTS AppJus" />
+          <img className="auth-banner" src={brandLogoPath} alt="MTS AppJus" width={1721} height={624} />
           <div>
             <span className="eyebrow">Acesso unico por usuario</span>
             <h1>{authMode === 'sign-in' ? 'Entrar no sistema' : 'Criar minha base'}</h1>
@@ -1323,37 +1633,38 @@ function App() {
           </section>
           <form className="auth-form" onSubmit={handleAuthSubmit}>
             {authMode === 'sign-up' ? (
-              <label>
-                Nome da empresa ou base
+              <FormField example="Exemplo: Jurídico Silva" id="account-name" label="Nome da empresa ou base">
                 <input
+                  id="account-name"
                   onChange={(event) => updateAuthForm('organizationName', event.target.value)}
-                  placeholder="Ex.: Juridico Silva"
                   required
                   value={authForm.organizationName}
                 />
-              </label>
+              </FormField>
             ) : null}
             <label>
               E-mail
               <input
                 onChange={(event) => updateAuthForm('email', event.target.value)}
-                placeholder="usuario@email.com"
                 required
                 type="email"
                 value={authForm.email}
               />
             </label>
-            <label>
-              Senha
+            <FormField
+              example={authMode === 'sign-up' ? 'Use pelo menos 6 caracteres.' : undefined}
+              id="account-password"
+              label="Senha"
+            >
               <input
+                id="account-password"
                 minLength={6}
                 onChange={(event) => updateAuthForm('password', event.target.value)}
-                placeholder="Minimo 6 caracteres"
                 required
                 type="password"
                 value={authForm.password}
               />
-            </label>
+            </FormField>
             <button className="primary-button full" type="submit">
               <ShieldCheck size={18} aria-hidden="true" />
               {authMode === 'sign-in' ? 'Entrar' : 'Criar conta'}
@@ -1379,7 +1690,7 @@ function App() {
     return (
       <main className="auth-shell">
         <section className="auth-card">
-          <img src={brandLogoPath} alt="MTS AppJus" />
+          <img className="auth-banner" src={brandLogoPath} alt="MTS AppJus" width={1721} height={624} />
           <div>
             <span className="eyebrow">Acesso aguardando liberacao</span>
             <h1>Pagamento Pix pendente</h1>
@@ -1420,184 +1731,496 @@ function App() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar" aria-label="Navegacao principal">
-        <div className="brand">
-          <span className="brand-logo-frame">
-            <img className="brand-logo" src={brandLogoPath} alt="MTS AppJus" />
-          </span>
-          <div>
-            <strong>MTS AppJus</strong>
-            <span>Acordos privados</span>
-          </div>
-        </div>
-
-        <nav className="nav-list">
-          <a className="active" href="#dashboard">
-            <LayoutDashboard size={18} aria-hidden="true" />
-            Dashboard
-          </a>
-          <a href="#contratos">
-            <FileLock2 size={18} aria-hidden="true" />
-            Contratos
-          </a>
-          <a href="#cadastro">
-            <Plus size={18} aria-hidden="true" />
-            Novo acordo
-          </a>
-          <button
-            className="nav-button"
-            onClick={printReport}
-            type="button"
-          >
-            <Printer size={18} aria-hidden="true" />
-            Relatorio
-          </button>
-          <button
-            className={calculatorOpen ? 'active nav-button' : 'nav-button'}
-            onClick={() => setCalculatorOpen((current) => !current)}
-            type="button"
-          >
-            <Calculator size={18} aria-hidden="true" />
-            Calculadora
-          </button>
-          {isAppAdmin ? (
-            <a href="#liberacao">
-              <ShieldCheck size={18} aria-hidden="true" />
-              Liberar acessos
-            </a>
-          ) : null}
-        </nav>
-
-        {calculatorOpen ? (
-          <section className="quick-calculator" aria-label="Calculadora rapida">
-            <input
-              aria-label="Visor da calculadora"
-              onChange={(event) => setCalculatorValue(event.target.value)}
-              placeholder="0"
-              value={calculatorValue}
-            />
-            <div>
-              {['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', '0', ',', '.', '+'].map((key) => (
-                <button key={key} onClick={() => appendCalculatorValue(key)} type="button">
-                  {key}
-                </button>
-              ))}
-              <button onClick={() => setCalculatorValue('')} type="button">
-                C
-              </button>
-              <button onClick={() => appendCalculatorValue('/100')} type="button">
-                %
-              </button>
-              <button className="equals" onClick={resolveCalculator} type="button">
-                =
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        <section className="security-panel" aria-label="Resumo de seguranca">
-          <LockKeyhole size={18} aria-hidden="true" />
-          <div>
-            <strong>Gestao discreta</strong>
-            <span>Controle seguro de acordos, valores e vencimentos.</span>
-          </div>
-        </section>
-      </aside>
+      <WorkspaceNavigation
+        accountName={getAccountDisplayName(session, tenant?.name)}
+        active={workspaceView.id}
+        brandLogoPath={brandLogoPath}
+        isAdmin={isAppAdmin}
+        onSignOut={session ? () => void handleSignOut() : undefined}
+      />
 
       <section className="workspace">
-        <section className="brand-hero" aria-label="Identidade MTS AppJus">
-          <img src={brandLogoPath} alt="MTS AppJus - Gestao Discreta e Segura de Acordos Privados" />
-        </section>
-
-        <header className="topbar" id="dashboard">
-          <div>
-            <span className="eyebrow">Gestao discreta e segura de acordos privados</span>
-            <h1>Base operacional</h1>
-            <p className="title-support">Controle de contratos, clientes, datas reais e documentos vinculados.</p>
-          </div>
-          <div className="topbar-actions">
-            <label className="search-box">
-              <Search size={18} aria-hidden="true" />
-              <input
-                aria-label="Buscar contratos"
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Buscar contrato, nome, documento"
-                value={query}
-              />
-            </label>
-            <a className="primary-button" href="#cadastro">
-              <Plus size={18} aria-hidden="true" />
-              Novo acordo
-            </a>
-            {isAppAdmin ? (
-              <a className="ghost-button" href="#liberacao">
-                <ShieldCheck size={18} aria-hidden="true" />
-                Liberar acessos
-              </a>
-            ) : null}
-          </div>
-        </header>
-
-        <section className="tenant-bar" aria-label="Conta ativa">
-          <div>
-            <strong>
-              {isAppAdmin
-                ? 'Acesso master'
-                : tenant?.name ?? (isSupabaseConfigured ? 'Supabase conectado' : 'Banco Supabase pendente')}
-            </strong>
-            <span>
-              {isAppAdmin
-                ? 'Administrador liberado para aprovar clientes apos confirmacao do Pix.'
-                : tenant
-                ? `Acesso: ${subscriptionStatusLabels[tenant.subscriptionStatus]}`
-                : isSupabaseConfigured
-                  ? 'Login online habilitado. Entre para usar sua base na nuvem.'
-                  : `Configure no Cloudflare: ${supabaseConfig.missing.join(' + ')}`}
-            </span>
-          </div>
-          {session ? (
-            <button className="ghost-button" onClick={() => void handleSignOut()} type="button">
-              Sair
-            </button>
+        <section aria-labelledby="workspace-title" className="workspace-page">
+          {workspaceView.id === 'dashboard' ? (
+            <section className="brand-hero" aria-label="MTS AppJus">
+              <img src={brandLogoPath} alt="MTS AppJus" width={1721} height={624} />
+            </section>
           ) : null}
-        </section>
 
-        <nav className="top-tabs" aria-label="Guias superiores">
-          <a className="active" href="#dashboard">
-            Resumo
-          </a>
-          <a href="#contratos">Contratos</a>
-          <a href="#cadastro">Novo acordo</a>
-          <button onClick={printReport} type="button">Relatorio</button>
-          {isAppAdmin ? <a href="#liberacao">Liberar acessos</a> : null}
-        </nav>
+          <header className="topbar">
+            <h1 id="workspace-title" ref={workspaceHeading} tabIndex={-1}>{workspaceView.label}</h1>
+            {workspaceView.id === 'contratos' ? (
+              <button className="ghost-button new-contract-shortcut" onClick={() => intakeHeading.current?.focus()} type="button">
+                <Plus size={16} aria-hidden="true" />
+                Novo acordo
+              </button>
+            ) : null}
+            {workspaceView.id === 'relatorio' ? (
+              <button className="primary-button" disabled={isSupabaseConfigured && !analyticsReady} onClick={printReport} type="button">
+                <Printer size={16} aria-hidden="true" />
+                Imprimir relatório
+              </button>
+            ) : null}
+          </header>
 
-        <section className="metric-grid compact" aria-label="Indicadores principais">
-          {metrics.map((item) => {
-            const Icon = item.icon
-            return (
-              <article className="metric-card" key={item.label}>
-                <div className="metric-icon">
-                  <Icon size={20} aria-hidden="true" />
+          <section className="system-message" aria-live="polite">
+            {systemMessage}
+          </section>
+
+          {workspaceView.id === 'dashboard' ? (
+            <FinancialDashboard
+              contracts={portfolioContracts.map((contract) => ({
+                status: contract.status,
+                duration: contract.duration,
+                ...getReceiptTerms(contract),
+                statusEvents: contract.statusEvents,
+              }))}
+            />
+          ) : null}
+
+          {workspaceView.id === 'contratos' ? (
+            <section aria-label="Contratos e novo acordo" className="contracts-split">
+              <article className="panel contracts-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Contratos cadastrados</h2>
+                  </div>
+                  {ownsSelectedBase ? (
+                    <div className="base-clear-actions" role="group" aria-label="Apagar base">
+                      <button className="ghost-button base-clear-all" disabled={clearingBase || Boolean(deletingContractId)} onClick={() => void clearContracts('all')} type="button">
+                        <Trash2 size={15} aria-hidden="true" />
+                        Apagar base completa
+                      </button>
+                      <button className="ghost-button" disabled={clearingBase || Boolean(deletingContractId)} onClick={() => void clearContracts('open')} type="button">
+                        Apagar base em aberto
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
-                <span>{item.label}</span>
-                <strong>{item.value}</strong>
-                <small>{item.detail}</small>
+
+                <label className="search-box">
+                  <Search size={18} aria-hidden="true" />
+                  <input
+                    aria-label="Buscar contratos"
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Buscar contratos"
+                    value={query}
+                  />
+                </label>
+
+                <div className="contract-list">
+                  <div className="contract-tabs" aria-label="Filtrar contratos por status">
+                    {[
+                      { label: 'Todos', value: 'all' as ContractTab },
+                      { label: 'Mensal', value: 'monthly' as ContractTab },
+                      { label: 'Ativos', value: 'active' as ContractTab },
+                      { label: 'Pausados', value: 'paused' as ContractTab },
+                      { label: 'Inadimplentes', value: 'overdue' as ContractTab },
+                      { label: 'Encerrados', value: 'closed' as ContractTab },
+                    ].map((tab) => {
+                      const count =
+                        usesServerPagination ? serverPage?.counts[tab.value] ?? 0
+                          : tab.value === 'all' ? contracts.length
+                          : tab.value === 'monthly'
+                            ? contracts.filter((contract) => contract.status !== 'closed' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0).length
+                            : contracts.filter((contract) => contract.status === tab.value).length
+                      return (
+                        <button
+                          className={contractTab === tab.value ? 'active' : undefined}
+                          aria-pressed={contractTab === tab.value}
+                          key={tab.value}
+                          onClick={() => setContractTab(tab.value)}
+                          type="button"
+                        >
+                          {tab.label}
+                          <span>{count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div
+                    className="contract-date-tools"
+                    aria-label="Filtros por data dos contratos"
+                  >
+                    <div className="date-mode-tabs" role="group" aria-label="Periodo do filtro">
+                      {[
+                        { label: 'Todos', value: 'all' as DateFilterMode },
+                        { label: 'Dia', value: 'day' as DateFilterMode },
+                        { label: 'Mês', value: 'month' as DateFilterMode },
+                        { label: 'Ano', value: 'year' as DateFilterMode },
+                      ].map((item) => (
+                        <button
+                          className={dateFilterMode === item.value ? 'active' : undefined}
+                          aria-pressed={dateFilterMode === item.value}
+                          key={item.value}
+                          onClick={() => {
+                            setDateFilterMode(item.value)
+                            setDateFilterValue('')
+                          }}
+                          type="button"
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    {dateFilterMode !== 'all' ? (
+                      <label className="date-filter-field">
+                        <span className="sr-only">{dateFilterMode === 'day' ? 'Filtrar dia' : dateFilterMode === 'month' ? 'Filtrar mês' : 'Filtrar ano'}</span>
+                        <input
+                          aria-label="Valor do filtro de data"
+                          inputMode={dateFilterMode === 'year' ? 'numeric' : undefined}
+                          maxLength={dateFilterMode === 'year' ? 4 : undefined}
+                          onChange={(event) =>
+                            setDateFilterValue(
+                              dateFilterMode === 'year'
+                                ? event.target.value.replace(/\D/g, '').slice(0, 4)
+                                : event.target.value,
+                            )}
+                          type={dateFilterMode === 'day' ? 'date' : dateFilterMode === 'month' ? 'month' : 'text'}
+                          value={dateFilterValue}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                  {usesServerPagination && (loadingContractPage || !serverPage) ? (
+                    <div className="empty-state"><strong>{loadingContractPage ? 'Carregando contratos…' : 'Página de contratos indisponível'}</strong></div>
+                  ) : pagedContracts.length > 0 ? (
+                    pagedContracts.map((contract) => {
+                      const reminderUrl = contract.status === 'closed' ? null : getDebtReminderUrl(contract)
+                      const amounts = contractFinancials(getReceiptTerms(contract))
+                      return (
+                        <div className="contract-row" key={contract.id}>
+                          <div className="contract-identity">
+                            <strong>{contract.clientName}</strong>
+                            <div className="contract-terms">
+                              <time dateTime={contract.date} title="Data inicial">{formatDate(contract.date)}</time>
+                              <span aria-hidden="true">·</span>
+                              <span title="Porcentagem a receber">{contract.interestPercent === 0 ? 'Sem %' : `${contract.interestPercent}%`}</span>
+                              <span aria-hidden="true">·</span>
+                              <span title="Prazo">{formatDuration(contract.duration)}</span>
+                            </div>
+                            <button
+                              aria-label={`Dados do cliente ${contract.clientName}`}
+                              className="client-details-button"
+                              onClick={() => void openClientDetails(contract)}
+                              type="button"
+                            >
+                              Dados do cliente
+                            </button>
+                          </div>
+                          <div className="contract-financials">
+                            <strong className="contract-money contract-principal" data-label="Valor do contrato">{contract.value}</strong>
+                            <strong className="contract-money contract-balance" data-label="Saldo do principal">{formatReceiptCents(amounts.balance)}</strong>
+                            <strong className="contract-money" data-label="Juros 30D" title="Taxa do contrato aplicada ao saldo atual do principal">{formatReceiptCents(amounts.interest30)}</strong>
+                            <strong className="contract-money" data-label="Juros acumulados" title="Total de juros já recebidos neste contrato">{formatReceiptCents(amounts.interest)}</strong>
+                            <strong className="contract-money" data-label="Valor integral pago" title="Valor do principal após a quitação">{formatReceiptCents(amounts.paidPrincipal)}</strong>
+                            <strong className="contract-money contract-total" data-label="Total recebido" title="Principal e juros efetivamente recebidos, incluindo pagamentos parciais">{formatReceiptCents(amounts.total)}</strong>
+                          </div>
+                          <div className="contract-state">
+                            <span className={`status-badge status-${contract.status}`}>{contractStatusLabels[contract.status]}</span>
+                          </div>
+                          <div className="row-actions">
+                            <button
+                              aria-label={`Pagamentos de ${contract.clientName}`}
+                              className="icon-button contract-payment-button"
+                              onClick={() => setReceiptsContractId(contract.id)}
+                              title="Pagamentos e saldo"
+                              type="button"
+                            >
+                              <Wallet size={14} aria-hidden="true" />
+                            </button>
+                            {reminderUrl ? (
+                              <a
+                                className="icon-button whatsapp-button"
+                                href={reminderUrl}
+                                rel="noreferrer"
+                                target="_blank"
+                                aria-label={`Enviar lembrete por WhatsApp para ${contract.clientName}`}
+                              >
+                                <MessageCircle size={14} aria-hidden="true" />
+                              </a>
+                            ) : (
+                              <button
+                                className="icon-button whatsapp-button"
+                                disabled
+                                title={contract.status === 'closed' ? 'Contrato encerrado' : 'Sem telefone válido para WhatsApp'}
+                                type="button"
+                                aria-label={`Sem telefone valido para ${contract.clientName}`}
+                              >
+                                <MessageCircle size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                            {contract.status !== 'closed' ? (
+                              <button
+                                className={`icon-button status-cycle-button status-cycle-${contract.status}`}
+                                onClick={() => void updateContractStatus(contract)}
+                                title={`Alterar para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
+                                type="button"
+                                aria-label={`Alterar status de ${contract.clientName} para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
+                              >
+                                <CircleDollarSign size={13} aria-hidden="true" />
+                                <span>{getStatusActionLabel(contract.status)}</span>
+                              </button>
+                            ) : null}
+                            <button
+                              className="icon-button remove-button"
+                              disabled={Boolean(deletingContractId) || clearingBase || (!ownsSelectedBase && (contract.receipts.length > 0 || contract.status === 'closed'))}
+                              onClick={() => void removeContract(contract)}
+                              type="button"
+                              title="Apagar contrato"
+                              aria-label={`Apagar contrato de ${contract.clientName}`}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <div className="empty-state">
+                      <strong>{baseCount ? 'Nenhum contrato para este filtro' : 'Nenhum contrato cadastrado'}</strong>
+                    </div>
+                  )}
+                  {contractTab === 'closed' && matchingCount > 0 && !loadingContractPage ? (
+                    <div className="contracts-total">
+                      <span>Total pago no filtro</span>
+                      <strong>{formatReceiptCents(usesServerPagination ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap((contract) =>
+                        getReceiptsInPeriod(contract, dateFilterMode, dateFilterValue))).totalCents)}</strong>
+                    </div>
+                  ) : null}
+                  <ContractPagination page={currentPage} total={totalPages} onPageChange={setCurrentPage} />
+                </div>
               </article>
-            )
-          })}
-        </section>
 
-        <section className="system-message" aria-live="polite">
-          {systemMessage}
-        </section>
+              <article className="panel intake-panel" aria-labelledby="new-contract-heading">
+                <h2 id="new-contract-heading" ref={intakeHeading} tabIndex={-1}>Novo acordo</h2>
+                <form className="intake-form" onSubmit={handleSubmit}>
+                  <fieldset>
+                    <legend>Cliente</legend>
+                    <FormField id="client-name" label="Nome do cliente" example="Exemplo: Maria da Silva ou Silva Comércio Ltda." error={formErrors.clientName} wide>
+                      <input
+                        aria-describedby={formErrors.clientName ? 'client-name-error' : undefined}
+                        aria-invalid={Boolean(formErrors.clientName)}
+                        className={formErrors.clientName ? 'field-invalid' : undefined}
+                        id="client-name"
+                        onBlur={() => validateAndMarkField('clientName')}
+                        onChange={(event) => updateForm('clientName', event.target.value)}
+                        required
+                        value={form.clientName}
+                      />
+                    </FormField>
+                    <FormField id="client-document" label="CPF ou CNPJ" example="Opcional. Formato: 000.000.000-00 ou 00.000.000/0000-00." error={formErrors.documentNumber}>
+                      <input
+                        aria-describedby={formErrors.documentNumber ? 'client-document-error' : undefined}
+                        aria-invalid={Boolean(formErrors.documentNumber)}
+                        className={formErrors.documentNumber ? 'field-invalid' : undefined}
+                        id="client-document"
+                        inputMode="numeric"
+                        onBlur={(event) => void lookupDocument(event.target.value)}
+                        onChange={(event) => updateForm('documentNumber', event.target.value)}
+                        value={form.documentNumber}
+                      />
+                    </FormField>
+                    <FormField id="client-phone" label="Telefone" example="Opcional. Inclua o DDD para enviar lembretes pelo WhatsApp. Exemplo: (21) 99999-0000." error={formErrors.phone}>
+                      <input
+                        aria-describedby={formErrors.phone ? 'client-phone-error' : undefined}
+                        aria-invalid={Boolean(formErrors.phone)}
+                        className={formErrors.phone ? 'field-invalid' : undefined}
+                        id="client-phone"
+                        inputMode="tel"
+                        onBlur={(event) => void lookupPhone(event.target.value)}
+                        onChange={(event) => updateForm('phone', event.target.value)}
+                        value={form.phone}
+                      />
+                    </FormField>
+                    <FormField id="client-email" label="E-mail" example="Opcional. Exemplo: cliente@example.com." error={formErrors.email} wide>
+                      <input
+                        aria-describedby={formErrors.email ? 'client-email-error' : undefined}
+                        aria-invalid={Boolean(formErrors.email)}
+                        className={formErrors.email ? 'field-invalid' : undefined}
+                        id="client-email"
+                        onBlur={() => validateAndMarkField('email')}
+                        onChange={(event) => updateForm('email', event.target.value)}
+                        type="email"
+                        value={form.email}
+                      />
+                    </FormField>
+                    <FormField
+                      id="client-address"
+                      label="Endereço (opcional)"
+                      example="Exemplo: Rua das Flores, 120, ap. 302, Centro, Rio de Janeiro – RJ, CEP 20000-000."
+                      wide
+                    >
+                      <input
+                        autoComplete="off"
+                        id="client-address"
+                        maxLength={300}
+                        onChange={(event) => updateForm('address', event.target.value)}
+                        value={form.address}
+                      />
+                    </FormField>
+                  </fieldset>
 
-        <section className="content-grid clean">
-          {isAppAdmin ? (
-            <article className="panel admin-panel" id="liberacao">
+                  <fieldset>
+                    <legend>Dados do contrato</legend>
+                    <FormField id="contract-value" label="Valor do contrato" example="Exemplo: R$ 1.250,00." error={formErrors.value}>
+                      <input
+                        aria-describedby={formErrors.value ? 'contract-value-error' : undefined}
+                        aria-invalid={Boolean(formErrors.value)}
+                        className={formErrors.value ? 'field-invalid' : undefined}
+                        id="contract-value"
+                        inputMode="decimal"
+                        onBlur={() => validateAndMarkField('value')}
+                        onChange={(event) => updateForm('value', event.target.value)}
+                        required
+                        value={form.value}
+                      />
+                    </FormField>
+                    <FormField id="contract-interest" label="% a receber" example="R$ 100,00 com 30% gera R$ 30,00 de juros em 30 dias.">
+                      <select
+                        id="contract-interest"
+                        onChange={(event) => updateForm('interestPercent', event.target.value)}
+                        value={form.interestPercent}
+                      >
+                        {interestPercentageOptions.map((percentage) => (
+                          <option key={percentage} value={percentage}>
+                            {percentage === 0 ? 'Sem porcentagem' : `${percentage}%`}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField id="contract-date" label="Data inicial" example="Data de início do contrato. É usada nos filtros por período." error={formErrors.date}>
+                      <input
+                        aria-describedby={formErrors.date ? 'contract-date-error' : undefined}
+                        aria-invalid={Boolean(formErrors.date)}
+                        className={formErrors.date ? 'field-invalid' : undefined}
+                        id="contract-date"
+                        onBlur={() => validateAndMarkField('date')}
+                        onChange={(event) => updateForm('date', event.target.value)}
+                        required
+                        type="date"
+                        value={form.date}
+                      />
+                    </FormField>
+                    <FormField id="contract-duration" label="Prazo" example="Escolha o número de meses ou deixe o prazo indeterminado.">
+                      <select
+                        id="contract-duration"
+                        onChange={(event) => updateForm('duration', event.target.value)}
+                        value={form.duration}
+                      >
+                        {contractDurationOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField id="contract-status" label="Status" wide>
+                      <select
+                        id="contract-status"
+                        onChange={(event) => updateForm('status', event.target.value)}
+                        value={form.status}
+                      >
+                        <option value="active">Ativo</option>
+                        <option value="paused">Pausado</option>
+                        <option value="overdue">Inadimplente</option>
+                      </select>
+                    </FormField>
+                  </fieldset>
+
+                  {showInterestHistory ? (
+                    <fieldset className="agreement-history">
+                      <legend>Juros retroativos</legend>
+                      <FormField id="interest-received-through" label="Recebimentos até" example="O sistema usa os vencimentos mensais até esta data.">
+                        <input
+                          id="interest-received-through"
+                          disabled={savingAgreement}
+                          max={lastHistoryDay}
+                          min={form.date}
+                          onChange={(event) => setReceivedInterestCutoff(event.target.value)}
+                          type="date"
+                          value={historyThrough}
+                        />
+                      </FormField>
+                      <div className="agreement-history-summary" aria-live="polite">
+                        <strong>{formatReceiptCents(historyTotal)}</strong>
+                        <span>{historyDates.length} {historyDates.length === 1 ? 'vencimento' : 'vencimentos'} desde {formatReceiptDay(form.date)}</span>
+                      </div>
+                      <label className="agreement-settlement-check">
+                        <input
+                          checked={recordHistory}
+                          disabled={savingAgreement || historyDates.length === 0}
+                          onChange={(event) => setIncludeReceivedInterest(event.target.checked)}
+                          type="checkbox"
+                        />
+                        Já recebi os juros do período
+                      </label>
+                    </fieldset>
+                  ) : null}
+                  <dl className="agreement-interest" aria-live="polite">
+                    <div><dt>Juros 30D</dt><dd>{formatReceiptCents(initialSettlement ? 0 : agreementFinancials.interest30)}</dd></div>
+                    <div><dt>Juros acumulados</dt><dd>{formatReceiptCents((recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
+                  </dl>
+                  <label className="agreement-settlement-check">
+                    <input
+                      checked={Boolean(initialSettlement)}
+                      disabled={savingAgreement}
+                      onChange={(event) => setInitialSettlement(event.target.checked ? { date: today, interest: '' } : null)}
+                      type="checkbox"
+                    />
+                    Contrato já quitado
+                  </label>
+                  {initialSettlement ? (
+                    <div className="agreement-settlement-fields">
+                      <FormField id="settlement-date" label="Data da quitação">
+                        <input
+                          disabled={savingAgreement}
+                          id="settlement-date"
+                          max={today}
+                          min={form.date || undefined}
+                          onChange={(event) => setInitialSettlement({ ...initialSettlement, date: event.target.value })}
+                          required
+                          type="date"
+                          value={initialSettlement.date}
+                        />
+                      </FormField>
+                      <FormField id="settlement-interest" label={recordHistory ? 'Juros adicionais na quitação (R$)' : 'Juros recebidos (R$)'} example={recordHistory ? 'Informe somente juros extras recebidos na quitação. Os juros do período já estão incluídos.' : 'Preencha se houve juros pagos na quitação.'}>
+                        <input
+                          disabled={savingAgreement}
+                          id="settlement-interest"
+                          inputMode="decimal"
+                          onChange={(event) => setInitialSettlement({ ...initialSettlement, interest: event.target.value })}
+                          placeholder="0,00"
+                          value={initialSettlement.interest}
+                        />
+                      </FormField>
+                    </div>
+                  ) : null}
+                  <button className="primary-button full" disabled={savingAgreement} type="submit">
+                    <ShieldCheck size={18} aria-hidden="true" />
+                    {savingAgreement ? 'Salvando…' : recordHistory ? 'Salvar com juros recebidos' : 'Salvar contrato'}
+                  </button>
+                </form>
+              </article>
+            </section>
+          ) : null}
+
+          {workspaceView.id === 'relatorio' ? (
+            <ContractReport contracts={portfolioContracts.map((contract) => ({
+              id: contract.id,
+              client: contract.clientName,
+              status: contract.status,
+              statusLabel: contractStatusLabels[contract.status],
+              rate: contract.interestPercent,
+              monthlyActive: contract.status === 'active' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0,
+              terms: getReceiptTerms(contract),
+            }))} />
+          ) : null}
+
+          {workspaceView.id === 'liberacao' ? (
+            <article className="panel admin-panel">
               <div className="panel-heading">
                 <div>
-                  <span className="eyebrow">Painel do proprietario</span>
                   <h2>Liberação de acessos Pix</h2>
                 </div>
                 <button className="ghost-button" onClick={() => void loadPendingAccess()} type="button">
@@ -1622,454 +2245,63 @@ function App() {
                     )
                   })
                 ) : (
-                  <div className="empty-state">
-                    <strong>Nenhum acesso pendente</strong>
-                    <span>Quando um usuario comprar por Pix, ele aparece aqui para liberacao.</span>
-                  </div>
+                  <p className="admin-empty">Nenhum acesso pendente.</p>
                 )}
               </div>
             </article>
           ) : null}
+        </section>
 
-          <article className="panel contracts-panel" id="contratos">
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">Base de acordos</span>
-                <h2>Contratos cadastrados</h2>
-              </div>
-              <button className="ghost-button" onClick={() => void clearContracts()} type="button">
-                <Trash2 size={16} aria-hidden="true" />
-                Limpar base
-              </button>
-            </div>
-
-            <div className="contract-list">
-              <div className="contract-tabs" aria-label="Filtrar contratos por status">
-                {[
-                  { label: 'Todos', value: 'all' as ContractTab },
-                  { label: 'Mensal', value: 'monthly' as ContractTab },
-                  { label: 'Ativos', value: 'active' as ContractTab },
-                  { label: 'Pausados', value: 'paused' as ContractTab },
-                  { label: 'Inadimplentes', value: 'overdue' as ContractTab },
-                ].map((tab) => {
-                  const count =
-                    tab.value === 'all'
-                      ? contracts.length
-                      : tab.value === 'monthly'
-                        ? contracts.filter((contract) => getPeriodCycleCount(contract, 'all', '', 'monthly') > 0).length
-                        : contracts.filter((contract) => contract.status === tab.value).length
-                  return (
-                    <button
-                      className={contractTab === tab.value ? 'active' : undefined}
-                      key={tab.value}
-                      onClick={() => setContractTab(tab.value)}
-                      type="button"
-                    >
-                      {tab.label}
-                      <span>{count}</span>
-                    </button>
-                  )
-                })}
-              </div>
-              <div
-                className={`contract-date-tools ${dateFilterMode === 'all' ? 'without-date-value' : ''}`}
-                aria-label="Filtros por data dos contratos"
-              >
-                <div className="date-mode-tabs" role="group" aria-label="Periodo do filtro">
-                  {[
-                    { label: 'Todos', value: 'all' as DateFilterMode },
-                    { label: 'Dia', value: 'day' as DateFilterMode },
-                    { label: 'Mes', value: 'month' as DateFilterMode },
-                    { label: 'Ano', value: 'year' as DateFilterMode },
-                  ].map((item) => (
-                    <button
-                      className={dateFilterMode === item.value ? 'active' : undefined}
-                      key={item.value}
-                      onClick={() => {
-                        setDateFilterMode(item.value)
-                        setDateFilterValue('')
-                      }}
-                      type="button"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                {dateFilterMode !== 'all' ? (
-                  <label className="date-filter-field">
-                    <span>{dateFilterMode === 'day' ? 'Filtrar dia' : dateFilterMode === 'month' ? 'Filtrar mes' : 'Filtrar ano'}</span>
-                    <input
-                      aria-label="Valor do filtro de data"
-                      inputMode={dateFilterMode === 'year' ? 'numeric' : undefined}
-                      maxLength={dateFilterMode === 'year' ? 4 : undefined}
-                      onChange={(event) =>
-                        setDateFilterValue(
-                          dateFilterMode === 'year'
-                            ? event.target.value.replace(/\D/g, '').slice(0, 4)
-                            : event.target.value,
-                        )}
-                      placeholder={dateFilterMode === 'year' ? '2026' : undefined}
-                      type={dateFilterMode === 'day' ? 'date' : dateFilterMode === 'month' ? 'month' : 'text'}
-                      value={dateFilterValue}
-                    />
-                  </label>
-                ) : null}
-                <div className="date-filter-summary" aria-label="Resumo financeiro do filtro">
-                  <span>{filteredContracts.length} contratos</span>
-                  <span>{filteredContractsCycleCount} ciclos 30d</span>
-                  <strong>{formatCurrencyAmount(filteredContractsPrincipalTotal)} base</strong>
-                  <strong>{formatCurrencyAmount(filteredContractsTotal)} a receber</strong>
-                </div>
-              </div>
-              <div className="contract-header">
-                <span>Nome</span>
-                <span>Valor</span>
-                <span>%</span>
-                <span>A receber 30d</span>
-                <span>Data</span>
-                <span>Tempo</span>
-                <span>Status</span>
-                <span>Acoes</span>
-              </div>
-              {pagedContracts.length > 0 ? (
-                pagedContracts.map((contract) => {
-                  const reminderUrl = getDebtReminderUrl(contract)
-                  return (
-                    <div className="contract-row" key={contract.id}>
-                      <div>
-                        <strong>{contract.clientName}</strong>
-                        <span>
-                          {contract.id} - CPF/CNPJ: {displayInfo(contract.documentNumber)}
-                        </span>
-                        <small>
-                          Tel: {displayInfo(contract.phone)} | E-mail: {displayInfo(contract.email)}
-                        </small>
-                      </div>
-                      <strong data-label="Valor">{contract.value}</strong>
-                      <span data-label="Porcentagem">{contract.interestPercent === 0 ? 'Sem %' : `${contract.interestPercent}%`}</span>
-                      <strong data-label="A receber 30d">{formatCurrencyAmount(getReceivableAmount(contract))}</strong>
-                      <time data-label="Data" dateTime={contract.date}>{formatDate(contract.date)}</time>
-                      <span data-label="Tempo">{formatDuration(contract.duration)}</span>
-                      <span data-label="Status" className={`status-badge status-${contract.status}`}>
-                        {contractStatusLabels[contract.status]}
-                      </span>
-                      <div className="row-actions" data-label="Acoes">
-                        {reminderUrl ? (
-                          <a
-                            className="icon-button whatsapp-button"
-                            href={reminderUrl}
-                            rel="noreferrer"
-                            target="_blank"
-                            aria-label={`Enviar lembrete por WhatsApp para ${contract.clientName}`}
-                          >
-                            <MessageCircle size={14} aria-hidden="true" />
-                          </a>
-                        ) : (
-                          <button
-                            className="icon-button whatsapp-button"
-                            disabled
-                            title="Sem telefone valido para WhatsApp"
-                            type="button"
-                            aria-label={`Sem telefone valido para ${contract.clientName}`}
-                          >
-                            <MessageCircle size={14} aria-hidden="true" />
-                          </button>
-                        )}
-                        <button
-                          className={`icon-button status-cycle-button status-cycle-${contract.status}`}
-                          onClick={() => void updateContractStatus(contract, getNextContractStatus(contract.status))}
-                          title={`Alterar para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
-                          type="button"
-                          aria-label={`Alterar status de ${contract.clientName} para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
-                        >
-                          <CircleDollarSign size={13} aria-hidden="true" />
-                          <span>{getStatusActionLabel(contract.status)}</span>
-                        </button>
-                        <button
-                          className="icon-button remove-button"
-                          onClick={() => removeContract(contract)}
-                          type="button"
-                          aria-label={`Remover contrato de ${contract.clientName}`}
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })
-              ) : (
-                <div className="empty-state">
-                  <strong>Nenhum contrato cadastrado</strong>
-                  <span>Use a guia Cadastro para juristas para inserir o primeiro contrato.</span>
-                </div>
-              )}
-              <div className="contracts-total">
-                <span>
-                  {contractTab === 'monthly'
-                    ? `Total a receber em 30 dias - ${currentMonthLabel}`
-                    : dateFilterMode === 'year' && dateFilterValue
-                      ? `Total a receber no ano ${dateFilterValue} por ciclos de 30 dias`
-                      : dateFilterMode === 'month' && dateFilterValue
-                        ? `Total a receber no mes ${dateFilterValue} por ciclo de 30 dias`
-                        : 'Total a receber em 30 dias'}
-                </span>
-                <strong>{formatCurrencyAmount(filteredContractsTotal)}</strong>
-              </div>
-              {filteredContracts.length > 0 ? (
-                <div className="pagination-bar">
-                  <span>
-                    Pagina {currentPage} de {totalPages}
-                  </span>
-                  <div>
-                    <button
-                      className="ghost-button"
-                      disabled={currentPage === 1}
-                      onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                      type="button"
-                    >
-                      Anterior
-                    </button>
-                    <button
-                      className="ghost-button"
-                      disabled={currentPage === totalPages}
-                      onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
-                      type="button"
-                    >
-                      Proxima
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </article>
-
-          <article className="panel intake-panel" id="cadastro">
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">Entrada operacional</span>
-                <h2>Novo acordo privado</h2>
-              </div>
-              <UserRoundCheck size={22} aria-hidden="true" />
-            </div>
-            <form className="intake-form" onSubmit={handleSubmit}>
-              <fieldset>
-                <legend>Informações ao cliente</legend>
-                <label>
-                  Nome do cliente
-                  <input
-                    aria-invalid={Boolean(formErrors.clientName)}
-                    className={formErrors.clientName ? 'field-invalid' : undefined}
-                    onBlur={() => validateAndMarkField('clientName')}
-                    onChange={(event) => updateForm('clientName', event.target.value)}
-                    placeholder="Nome completo ou razão social"
-                    required
-                    value={form.clientName}
-                  />
-                  {formErrors.clientName ? <small className="field-error">{formErrors.clientName}</small> : null}
-                </label>
-                <label>
-                  CPF ou CNPJ
-                  <input
-                    aria-invalid={Boolean(formErrors.documentNumber)}
-                    className={formErrors.documentNumber ? 'field-invalid' : undefined}
-                    inputMode="numeric"
-                    onBlur={(event) => void lookupDocument(event.target.value)}
-                    onChange={(event) => updateForm('documentNumber', event.target.value)}
-                    placeholder="Sem informacao"
-                    value={form.documentNumber}
-                  />
-                  {formErrors.documentNumber ? <small className="field-error">{formErrors.documentNumber}</small> : null}
-                  {!formErrors.documentNumber ? (
-                    <small>Preferencialmente informe CPF/CNPJ correto. Se nao tiver, deixe em branco.</small>
-                  ) : null}
-                </label>
-                <label>
-                  Telefone
-                  <input
-                    aria-invalid={Boolean(formErrors.phone)}
-                    className={formErrors.phone ? 'field-invalid' : undefined}
-                    inputMode="tel"
-                    onBlur={(event) => void lookupPhone(event.target.value)}
-                    onChange={(event) => updateForm('phone', event.target.value)}
-                    placeholder="Sem informacao"
-                    value={form.phone}
-                  />
-                  {formErrors.phone ? <small className="field-error">{formErrors.phone}</small> : null}
-                  {!formErrors.phone ? (
-                    <small>Preferencialmente informe telefone real com DDD para lembretes no WhatsApp.</small>
-                  ) : null}
-                </label>
-                <label>
-                  E-mail
-                  <span className={`email-field ${formErrors.email ? 'field-invalid' : ''}`}>
-                    <Mail size={16} aria-hidden="true" />
-                    <input
-                      aria-invalid={Boolean(formErrors.email)}
-                      onBlur={() => validateAndMarkField('email')}
-                      onChange={(event) => updateForm('email', event.target.value)}
-                      placeholder="Sem informacao"
-                      type="email"
-                      value={form.email}
-                    />
-                  </span>
-                  {formErrors.email ? (
-                    <small className="field-error">{formErrors.email}</small>
-                  ) : form.email ? (
-                    <small>Dominio vinculado: {getEmailDomain(form.email) || 'informe o dominio'}</small>
-                  ) : (
-                    <small>Preferencialmente informe um e-mail valido. Se nao tiver, deixe em branco.</small>
-                  )}
-                </label>
-              </fieldset>
-
-              <fieldset>
-                <legend>Dados do contrato</legend>
-                <label>
-                  Valor do contrato
-                  <input
-                    aria-invalid={Boolean(formErrors.value)}
-                    className={formErrors.value ? 'field-invalid' : undefined}
-                    onBlur={() => validateAndMarkField('value')}
-                    onChange={(event) => updateForm('value', event.target.value)}
-                    placeholder="R$ 0,00"
-                    required
-                    value={form.value}
-                  />
-                  {formErrors.value ? <small className="field-error">{formErrors.value}</small> : null}
-                </label>
-                <label>
-                  Porcentagem a receber
-                  <select
-                    onChange={(event) => updateForm('interestPercent', event.target.value)}
-                    value={form.interestPercent}
-                  >
-                    {interestPercentageOptions.map((percentage) => (
-                      <option key={percentage} value={percentage}>
-                        {percentage === 0 ? 'Sem porcentagem' : `${percentage}%`}
-                      </option>
-                    ))}
-                  </select>
-                  <small>
-                    Exemplo: R$ 100,00 com 30% vira R$ 130,00 a receber em 30 dias.
-                  </small>
-                </label>
-                <label>
-                  Data
-                  <input
-                    aria-invalid={Boolean(formErrors.date)}
-                    className={formErrors.date ? 'field-invalid' : undefined}
-                    onBlur={() => validateAndMarkField('date')}
-                    onChange={(event) => updateForm('date', event.target.value)}
-                    required
-                    type="date"
-                    value={form.date}
-                  />
-                  {formErrors.date ? <small className="field-error">{formErrors.date}</small> : null}
-                </label>
-                <label>
-                  Tempo do contrato
-                  <select
-                    onChange={(event) => updateForm('duration', event.target.value)}
-                    value={form.duration}
-                  >
-                    {contractDurationOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Status
-                  <select
-                    onChange={(event) => updateForm('status', event.target.value)}
-                    value={form.status}
-                  >
-                    <option value="active">Contrato ativo</option>
-                    <option value="paused">Contrato pausado</option>
-                    <option value="overdue">Contrato inadimplente</option>
-                  </select>
-                </label>
-              </fieldset>
-
-              <button className="primary-button full" type="submit">
-                <ShieldCheck size={18} aria-hidden="true" />
-                Salvar contrato
-                <ChevronRight size={18} aria-hidden="true" />
+        <dialog
+          aria-labelledby="client-details-title"
+          className="client-dialog"
+          ref={clientDialog}
+          onClose={() => {
+            clientDetailsRequest.current?.abort()
+            setClientDetails(null)
+            setAddressMessage('')
+          }}
+        >
+          <div className="panel-heading">
+            <h2 id="client-details-title">Dados do cliente</h2>
+            <form method="dialog">
+              <button aria-label="Fechar dados do cliente" className="icon-button" type="submit">
+                <X size={18} aria-hidden="true" />
               </button>
             </form>
-          </article>
-        </section>
+          </div>
+          {clientDetails ? (
+            <>
+              <strong>{clientDetails.clientName}</strong>
+              <dl>
+                <dt>Contrato</dt>
+                <dd>{clientDetails.id}</dd>
+                <dt>CPF/CNPJ</dt>
+                <dd>{displayInfo(clientDetails.documentNumber)}</dd>
+                <dt>Telefone</dt>
+                <dd>{displayInfo(clientDetails.phone)}</dd>
+                <dt>E-mail</dt>
+                <dd>{displayInfo(clientDetails.email)}</dd>
+                <dt>Endereço</dt>
+                <dd aria-live="polite">{addressMessage || clientDetails.address || 'Sem informação'}</dd>
+              </dl>
+            </>
+          ) : null}
+        </dialog>
 
-        <section className="report-print-only" aria-hidden="true">
-          <article className="report-preview" aria-label="Relatorio mensal de contratos ativos">
-            <header>
-              <strong>Relatorio mensal - contratos ativos</strong>
-              <span>{currentMonthLabel}</span>
-            </header>
-            <p>Somente contratos marcados como Ativo no mes vigente.</p>
-            <div className="report-summary">
-              <span>Mes: {currentMonthLabel}</span>
-              <span>Contratos ativos: {monthlyActiveReportContracts.length}</span>
-              <span>Total: {formatCurrencyAmount(monthlyActiveReportTotal)}</span>
-            </div>
-            <div className="report-table">
-              <div>
-                <strong>Cliente</strong>
-                <strong>Contrato</strong>
-                <strong>Principal</strong>
-                <strong>%</strong>
-                <strong>Rendimento</strong>
-                <strong>Data</strong>
-                <strong>Total</strong>
-              </div>
-              {monthlyActiveReportContracts.map((contract) => {
-                const principal = parseCurrencyValue(contract.value)
-                const receivable = getReceivableAmount(contract)
-                return (
-                  <div key={contract.id}>
-                    <span>{contract.clientName}</span>
-                    <span>{contract.id}</span>
-                    <span>{formatCurrencyAmount(principal)}</span>
-                    <span>{contract.interestPercent === 0 ? 'Sem %' : `${contract.interestPercent}%`}</span>
-                    <span>{formatCurrencyAmount(receivable - principal)}</span>
-                    <span>{formatDate(contract.date)}</span>
-                    <span>{formatCurrencyAmount(receivable)}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </article>
-        </section>
+        {receiptsContract ? (
+          <ContractReceiptsDialog
+            client={receiptsContract.clientName}
+            contract={getReceiptTerms(receiptsContract)}
+            duration={receiptsContract.duration}
+            onRegisterHistory={allowExistingHistory ? registerExistingHistory : undefined}
+            key={receiptsContract.id}
+            onClose={() => setReceiptsContractId(null)}
+            onRecord={recordReceipt}
+          />
+        ) : null}
 
-        <footer className="site-footer">
-          <div className="footer-brandline">
-            <strong>Feito por - empresa mtsinforj 2/2026.</strong>
-            <span>RJ-BRASIL</span>
-          </div>
-          <div className="footer-socials" aria-label="Links de contato">
-            <a href={whatsappLink} rel="noreferrer" target="_blank" aria-label="WhatsApp mtsinforj">
-              <Phone size={16} aria-hidden="true" />
-            </a>
-            <a href="https://www.instagram.com/mtsinforj" rel="noreferrer" target="_blank" aria-label="Instagram mtsinforj">
-              <AtSign size={16} aria-hidden="true" />
-              <span>{instagramHandle}</span>
-            </a>
-            <a href="mailto:mts.ic@hotmail.com" aria-label="E-mail mtsinforj">
-              <Mail size={16} aria-hidden="true" />
-            </a>
-          </div>
-          <div className="footer-payment" aria-label="Bandeiras de cartoes aceitas">
-            <span>Cartoes aceitos</span>
-            <div>
-              <i>VISA</i>
-              <i>MASTER</i>
-              <i>ELO</i>
-              <i>AMEX</i>
-              <i>PIX</i>
-            </div>
-          </div>
-        </footer>
+        <WorkspaceFooter email={contactEmail} instagram={instagramHandle} whatsapp={whatsappLink} />
       </section>
     </main>
   )

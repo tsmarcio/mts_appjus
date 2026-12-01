@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { contractFinancials, monthlyPaymentDates, planPaymentCorrection, validatePayment } from '../src/contractReceipts.ts'
+import { dashboardMetrics, dashboardRange } from '../src/dashboardMetrics.ts'
+
+const base = { startDate: '2025-01-31', principalCents: 350000, ratePercent: 30, receipts: [] }
+const receipt = (id, date, principalCents, interestCents, kind = 'payment') => ({
+  id, date, month: date.slice(0, 7), principalCents, interestCents, kind,
+})
+
+test('retroactive installments use month ends and respect the fixed term', () => {
+  assert.deepEqual(monthlyPaymentDates('2024-01-31', '2024-05-31', '2'), ['2024-02-29', '2024-03-31'])
+  assert.deepEqual(monthlyPaymentDates(base.startDate, '2025-03-30', 'indefinite'), ['2025-02-28'])
+})
+
+test('partial settlement, full settlement, and reversing principal reconcile cash and balance', () => {
+  const partial = receipt('partial', '2025-02-28', 100000, 10000)
+  const settlement = receipt('settlement', '2025-03-31', 250000, 2500, 'settlement')
+  const open = { ...base, receipts: [partial] }
+  assert.deepEqual(contractFinancials(open), {
+    principal: 350000, balance: 250000, interest30: 75000, interest: 10000, paidPrincipal: 0, total: 110000,
+  })
+  assert.ok(validatePayment(open, { ...settlement, principalCents: 250001 }, '2025-03-31'))
+  assert.equal(validatePayment(open, settlement, '2025-03-31'), undefined)
+
+  const closed = { ...base, receipts: [partial, settlement] }
+  assert.equal(contractFinancials(closed).balance, 0)
+  assert.equal(contractFinancials(closed).total, 362500)
+  const reversal = planPaymentCorrection(closed, partial, 0)
+  assert.equal(reversal.receipts[0].kind, 'payment')
+  assert.equal(contractFinancials({ ...base, receipts: reversal.receipts }).balance, 100000)
+})
+
+test('historical projections use the latest status on the reference date', () => {
+  const contract = {
+    ...base, status: 'active', duration: 'indefinite',
+    statusEvents: [
+      { id: 1, date: '2025-01-31', status: 'active' },
+      { id: 2, date: '2025-03-04', status: 'paused' },
+      { id: 4, date: '2025-06-05', status: 'active' },
+      { id: 3, date: '2025-06-05', status: 'overdue' },
+    ],
+  }
+  const paused = dashboardMetrics([contract], 'month', '2025-03', '2026-12-01')
+  const active = dashboardMetrics([contract], 'day', '2025-06-05', '2026-12-01')
+  assert.equal(paused.statuses.paused.count, 1)
+  assert.equal(paused.outstandingPrincipal, base.principalCents)
+  assert.equal(paused.forecast, 0)
+  assert.equal(paused.estimatedStatuses, false)
+  assert.equal(active.statuses.active.count, 1)
+  assert.ok(active.forecast > 0)
+  assert.equal(dashboardMetrics([{ ...contract, statusEvents: contract.statusEvents.slice(1) }], 'month', '2025-02', '2026-12-01').estimatedStatuses, true)
+})
+
+test('month and day filters preserve cash dates and exclude undated historical records from day totals', () => {
+  const actual = receipt('dated', '2025-02-28', 100000, 5000)
+  const legacy = { ...receipt('legacy', '2025-02', 0, 2500, 'interest'), date: undefined }
+  const contract = { ...base, status: 'active', duration: 'indefinite', receipts: [actual, legacy] }
+  const monthly = dashboardMetrics([contract], 'month', '2025-02', '2026-12-01')
+  const daily = dashboardMetrics([contract], 'day', actual.date, '2026-12-01')
+  assert.equal(monthly.received.totalCents, 107500)
+  assert.equal(daily.received.totalCents, 105000)
+  assert.equal(monthly.outstandingPrincipal, 250000)
+  assert.equal(monthly.range.reference, '2025-02-28')
+  assert.deepEqual(dashboardRange('month', '', '2026-12-01'), { start: '2026-12-01', end: '2026-12-31', reference: '2026-12-01' })
+})

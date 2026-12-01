@@ -1,4 +1,5 @@
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { extname } from 'node:path'
 
 await mkdir('dist/server', { recursive: true })
 await mkdir('dist/.openai', { recursive: true })
@@ -17,6 +18,7 @@ const icons = await readFile('dist/icons.svg', 'utf8')
 const pixQr = await readFile('dist/payments/pix-mtsappjus.svg', 'utf8')
 const pixCopy = await readFile('dist/payments/pix-copia-e-cola.txt', 'utf8')
 const training = await readFile('dist/docs/treinamento-usuario-whatsapp.txt', 'utf8')
+const fontLicense = await readFile('src/dashboard-assets/manrope-OFL.txt', 'utf8')
 const scriptTagPattern = new RegExp('<script type="module"[^>]+src="/assets/[^"]+"></script>')
 const styleTagPattern = new RegExp('<link rel="stylesheet"[^>]+href="/assets/[^"]+">')
 
@@ -43,6 +45,27 @@ const textAssets = {
     content: training,
     contentType: 'text/plain; charset=utf-8',
   },
+  '/licenses/manrope.txt': {
+    content: fontLicense,
+    contentType: 'text/plain; charset=utf-8',
+  },
+}
+
+const binaryTypes = {
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+}
+
+const binaryAssets = {
+  '/brand/mts-appjus-logo.png': { base64: logo.toString('base64'), contentType: binaryTypes['.png'] },
+}
+
+for (const file of assets) {
+  const contentType = binaryTypes[extname(file)]
+  if (contentType) {
+    const content = await readFile(`dist/assets/${file}`)
+    binaryAssets[`/assets/${file}`] = { base64: content.toString('base64'), contentType }
+  }
 }
 
 if (jsFile) {
@@ -65,7 +88,7 @@ const inlinedHtml = html
 
 const server = `const html = ${JSON.stringify(inlinedHtml)}
 const textAssets = ${JSON.stringify(textAssets)}
-const logoBase64 = ${JSON.stringify(logo.toString('base64'))}
+const binaryAssets = ${JSON.stringify(binaryAssets)}
 
 function base64ToBytes(base64) {
   const binary = atob(base64)
@@ -94,10 +117,11 @@ export default {
       })
     }
 
-    if (url.pathname === '/brand/mts-appjus-logo.png') {
-      return new Response(base64ToBytes(logoBase64), {
+    const binaryAsset = binaryAssets[url.pathname]
+    if (binaryAsset) {
+      return new Response(base64ToBytes(binaryAsset.base64), {
         headers: {
-          'content-type': 'image/png',
+          'content-type': binaryAsset.contentType,
           'cache-control': 'public, max-age=31536000, immutable',
         },
       })

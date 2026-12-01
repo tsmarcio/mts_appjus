@@ -1,0 +1,165 @@
+.app-shell > .workspace {
+  align-content: start;
+  grid-template-rows: 1fr auto;
+}
+
+.workspace-navigation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-brand {
+  text-decoration: none;
+}
+
+.workspace-brand > div {
+  min-width: 0;
+}
+
+.workspace-brand .workspace-account-name {
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  color: #a8b7c4;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.workspace-navigation-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.workspace-menu {
+  display: grid;
+  gap: 4px;
+}
+
+.workspace-menu a,
+.workspace-sign-out,
+.workspace-menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--ink-700);
+  font-size: 13px;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.workspace-menu a:hover,
+.workspace-sign-out:hover,
+.workspace-menu a[aria-current='page'],
+.workspace-menu-toggle {
+  border-color: var(--line);
+  background: rgba(216, 185, 107, 0.09);
+  color: var(--brand-100);
+}
+
+.workspace-menu a:focus-visible,
+.workspace-sign-out:focus-visible,
+.workspace-menu-toggle:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}
+
+.workspace-menu-toggle {
+  display: none;
+  cursor: pointer;
+}
+
+.workspace-sign-out {
+  background: transparent;
+  cursor: pointer;
+}
+
+.workspace-page {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workspace-page > .topbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.workspace-page > .topbar > h1:focus {
+  outline: none;
+}
+
+.workspace-page > .intake-panel {
+  width: 100%;
+  max-width: 540px;
+}
+
+.workspace-navigation .sidebar-calculator {
+  margin: 0;
+}
+
+@media (max-width: 1180px) {
+  .app-shell {
+    grid-template-rows: auto 1fr;
+  }
+
+  .workspace-menu-toggle {
+    display: flex;
+  }
+
+  .workspace-menu[data-open='false'] {
+    display: none;
+  }
+
+  .workspace-navigation .sidebar-calculator {
+    width: min(100%, 320px);
+    min-width: 0;
+  }
+
+  .workspace-navigation .sidebar-calculator[data-open='false'] {
+    display: none;
+  }
+
+  .workspace-navigation .sidebar-calculator button {
+    min-height: 40px;
+  }
+
+  .workspace-menu {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  }
+}
+
+@media screen and (max-width: 760px) {
+  .workspace-page > .topbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-report .report-table {
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .workspace-report .report-table > div {
+    grid-template-columns: minmax(120px, 1fr) 76px 76px 42px 78px 68px 78px;
+    min-width: 38rem;
+  }
+}
+
+@media print {
+  .app-shell {
+    grid-template-rows: none;
+  }
+
+  .workspace-page {
+    display: block;
+  }
+
+  .workspace-page > :not(.workspace-report) {
+    display: none !important;
+  }
+}

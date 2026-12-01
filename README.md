@@ -258,13 +258,15 @@ SUPABASE_ANON_KEY
 
 O Worker injeta essas variaveis no navegador em runtime. O arquivo `scripts/prepare-sites-build.mjs` gera o servidor final em `dist/server/index.js` e tambem entrega QR Code, Pix copia-e-cola, treinamento, logo, favicon e icones.
 
-Deploy manual:
+Para publicar a partir deste repositório, use Node.js 24. Inicie o Supabase local para rodar o teste de integração com as migrações do projeto. Aplique as novas migrações na instância que atende produção antes de publicar o Worker.
 
 ```powershell
-$env:PATH = "C:\Program Files\nodejs;" + $env:PATH
-npm run build
-npx wrangler deploy
+npm ci
+npm run supabase:start
+npm run deploy:cloudflare
 ```
+
+O comando de deploy roda lint, testes, build e o teste de banco antes de publicar. A versão do Wrangler vem do lockfile.
 
 ## GitHub
 
@@ -307,6 +309,9 @@ Observacao: Supabase local tambem depende do Docker Desktop.
 ```bash
 npm run dev
 npm run lint
+npm test
+npm run test:db
+npm run verify
 npm run build
 npm run preview
 npm run deploy:cloudflare
@@ -317,9 +322,11 @@ npm run deploy:cloudflare
 Antes de publicar, rode:
 
 ```powershell
-npm run lint
-npm run build
+npm run verify
+npm run test:db
 ```
+
+O teste de banco cria dados fictícios em uma transação que é revertida. Ele cobre cadastro, abatimento, quitação, estorno, histórico de status, filtros e paginação.
 
 Depois do deploy, validar:
 

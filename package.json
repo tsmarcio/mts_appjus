@@ -7,8 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/prepare-sites-build.mjs",
     "lint": "oxlint",
+    "test": "node --test tests/*.test.mjs",
+    "test:db": "supabase db query --local --file tests/contract-regression.sql",
+    "verify": "npm run lint && npm test && npm run build",
     "preview": "vite preview",
-    "deploy:cloudflare": "npm run build && wrangler deploy",
+    "deploy:cloudflare": "npm run verify && npm run test:db && wrangler deploy --no-bundle --keep-vars --strict",
     "payments:pix": "node scripts/generate-pix-qrcode.mjs",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
@@ -31,6 +34,7 @@
     "qrcode": "^1.5.4",
     "supabase": "^2.109.1",
     "typescript": "~6.0.2",
-    "vite": "^8.1.1"
+    "vite": "^8.1.1",
+    "wrangler": "4.169.1"
   }
 }

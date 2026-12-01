@@ -1,0 +1,109 @@
+.workspace-report { min-width: 0; }
+
+.contract-report {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.contract-report-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.contract-report-heading h2,
+.contract-report-heading p {
+  margin: 0;
+}
+
+.contract-report-heading p,
+.contract-report-filter { color: var(--ink-500); font-size: 12px; }
+.contract-report-filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+.contract-report-filter { display: grid; gap: 3px; min-width: 0; }
+.contract-report-filter :is(select, input) { width: 100%; min-width: 0; min-height: 34px; }
+.contract-report-filter input { color-scheme: dark; }
+.contract-report-filters button { min-height: 34px; }
+.contract-report-table { overflow-x: auto; }
+
+.contract-report table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.contract-report :is(th, td) {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.contract-report thead { color: var(--ink-500); }
+.contract-report tfoot { font-weight: 750; }
+.contract-report .report-amount { text-align: right; font-variant-numeric: tabular-nums; }
+.contract-report :is([data-metric='balance'], [data-metric='total']) {
+  color: var(--brand-500);
+  font-weight: 800;
+  background: rgb(214 177 99 / 8%);
+}
+.contract-report td.report-amount,
+.contract-report .report-nowrap { white-space: nowrap; }
+.report-settlement-date {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-500);
+}
+
+@media screen and (max-width: 760px) {
+  .contract-report-filters { width: 100%; }
+  .contract-report-filter { flex: 1 1 110px; }
+  .contract-report :is(thead th:first-child, tbody th[scope='row']) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 100px;
+    max-width: min(38vw, 180px);
+    overflow-wrap: anywhere;
+    background: var(--surface);
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+}
+
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+
+  html, body, #root, .contract-report-table { overflow: visible !important; }
+
+  .contract-report {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #181818;
+  }
+
+  .contract-report-heading { margin-bottom: 12pt; break-inside: avoid; break-after: avoid; }
+  .contract-report-heading h2 { font-size: 17pt; }
+  .contract-report-heading p { font-size: 10pt; color: #383838; }
+  .contract-report-filters { display: none; }
+  .contract-report table { font-size: 9pt; line-height: 1.25; }
+  .contract-report thead { display: table-header-group; color: #181818; }
+  .contract-report tfoot { display: table-row-group; }
+  .contract-report tr { break-inside: avoid; }
+  .contract-report :is(th, td) { padding: 3pt 5pt; border-color: #aaa; }
+  .contract-report :is([data-metric='balance'], [data-metric='total']) { color: #181818; background: none; }
+  .report-settlement-date { color: #383838; }
+  .contract-report thead th { border-bottom: 2px solid #333; }
+  .contract-report tfoot :is(th, td) { border-top: 2px solid #333; }
+}

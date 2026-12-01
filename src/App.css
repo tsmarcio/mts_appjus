@@ -1,4 +1,5 @@
-.app-shell {
+.app-shell,
+.auth-shell {
   --brand-900: #1d1710;
   --brand-700: #9d7a36;
   --brand-500: #d8b96b;
@@ -38,14 +39,11 @@
   box-shadow: 0 28px 60px rgba(0, 0, 0, 0.28);
 }
 
-.auth-card img {
+.auth-banner {
+  display: block;
   width: 100%;
-  height: clamp(120px, 19vw, 170px);
+  height: auto;
   border-radius: 8px;
-  object-fit: contain;
-  background:
-    linear-gradient(90deg, #081016 0%, #101820 48%, #081016 100%);
-  padding: 4px;
 }
 
 .auth-card p {
@@ -90,6 +88,20 @@
   background: rgba(216, 185, 107, 0.08);
   color: #f4ecd7;
   font-size: 13px;
+}
+
+.auth-message:empty,
+.system-message:empty,
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .payment-box {
@@ -185,8 +197,6 @@
 }
 
 .brand,
-.security-panel,
-.topbar-actions,
 .panel-heading {
   display: flex;
   align-items: center;
@@ -199,7 +209,6 @@
 }
 
 .brand-logo-frame,
-.metric-icon,
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -225,11 +234,7 @@
 }
 
 .brand strong,
-.brand span,
-.security-panel strong,
-.security-panel span,
-.metric-card span,
-.metric-card small {
+.brand span {
   display: block;
 }
 
@@ -239,8 +244,7 @@
   line-height: 1.1;
 }
 
-.brand span,
-.security-panel span {
+.brand span {
   color: #b9c4cc;
   font-size: 11px;
 }
@@ -322,49 +326,43 @@
   color: #ffffff;
 }
 
-.security-panel {
-  margin-top: auto;
-  align-items: flex-start;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(216, 185, 107, 0.08);
-}
-
 .workspace {
-  padding: 12px;
+  width: 100%;
+  max-width: 1560px;
+  margin-inline: auto;
+  padding: 14px clamp(12px, 2vw, 24px);
   display: grid;
-  gap: 10px;
+  align-content: start;
+  gap: 12px;
   min-width: 0;
 }
 
 .brand-hero {
   overflow: hidden;
+  container-type: inline-size;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background:
-    linear-gradient(90deg, #081016 0%, #101820 48%, #081016 100%);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.24);
-  height: clamp(150px, 17vw, 215px);
-  min-height: 0;
-  padding: 4px;
+  background: linear-gradient(100deg, #171c22, #192229);
 }
 
 .brand-hero img {
   display: block;
-  width: min(100%, 1420px);
-  height: 100%;
+  width: min(100%, 690px);
+  height: auto;
   margin-inline: auto;
-  object-fit: contain;
-  object-position: center;
+}
+
+@container (width > 690px) {
+  .brand-hero img {
+    mask-image: linear-gradient(to right, transparent, #000 7% 93%, transparent);
+  }
 }
 
 .topbar {
   display: grid;
-  grid-template-columns: minmax(300px, 1fr) auto;
-  gap: 10px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
 }
 
 .eyebrow {
@@ -390,14 +388,6 @@ h1 {
   font-weight: 760;
 }
 
-.title-support {
-  max-width: 620px;
-  margin-top: 5px;
-  color: var(--ink-500);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
 h2 {
   color: #f8fafc;
   font-size: 18px;
@@ -405,14 +395,15 @@ h2 {
 }
 
 .topbar-actions {
-  gap: 10px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
 .search-box {
   height: 34px;
-  min-width: 230px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -436,8 +427,7 @@ textarea {
 }
 
 input.field-invalid,
-select.field-invalid,
-.email-field.field-invalid {
+select.field-invalid {
   border-color: rgba(217, 56, 56, 0.86);
   box-shadow: 0 0 0 3px rgba(217, 56, 56, 0.12);
 }
@@ -503,13 +493,10 @@ select.field-invalid,
 }
 
 .metric-grid {
+  margin: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.metric-grid.compact {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .metric-card,
@@ -521,34 +508,33 @@ select.field-invalid,
 }
 
 .metric-card {
-  min-height: 82px;
-  padding: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-soft);
+  box-shadow: none;
 }
 
-.metric-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--brand-100);
-  color: #7a5c24;
-  margin-bottom: 6px;
+.metric-highlight {
+  border-color: rgba(216, 185, 107, 0.45);
 }
 
-.metric-card span {
+.metric-card dt,
+.selection-cycles {
   color: var(--ink-500);
-  font-size: 11px;
+  font-size: 12px;
 }
 
-.metric-card strong {
-  margin-top: 3px;
+.metric-card dd {
+  margin: 3px 0 0;
   color: #ffffff;
-  font-size: 19px;
+  font-size: clamp(12px, 1.5vw, 19px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.metric-card small {
-  margin-top: 5px;
-  color: var(--brand-700);
-  font-weight: 800;
+.metric-highlight dd {
+  color: var(--brand-100);
 }
 
 .system-message {
@@ -565,7 +551,7 @@ select.field-invalid,
 }
 
 .tenant-bar {
-  min-height: 40px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -576,9 +562,11 @@ select.field-invalid,
   background: rgba(216, 185, 107, 0.07);
 }
 
-.tenant-bar strong,
-.tenant-bar span {
-  display: block;
+.tenant-bar > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
 }
 
 .tenant-bar strong {
@@ -586,9 +574,8 @@ select.field-invalid,
 }
 
 .tenant-bar span {
-  margin-top: 3px;
   color: var(--ink-500);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .content-grid {
@@ -598,8 +585,8 @@ select.field-invalid,
 }
 
 .content-grid.clean {
-  grid-template-columns: minmax(0, 1fr) minmax(286px, 318px);
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  align-items: start;
 }
 
 .panel {
@@ -614,19 +601,16 @@ select.field-invalid,
 }
 
 .contracts-panel {
-  min-height: 260px;
-  overflow: hidden;
   container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-}
-
-.contracts-panel .contract-list {
-  flex: 1;
 }
 
 .admin-panel {
   grid-column: 1 / -1;
+}
+
+.admin-empty {
+  color: var(--ink-500);
+  font-size: 12px;
 }
 
 .admin-list {
@@ -664,54 +648,6 @@ select.field-invalid,
   margin-top: 4px;
   color: var(--brand-500);
   font-weight: 850;
-}
-
-.top-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 5px;
-}
-
-.top-tabs a {
-  min-height: 30px;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0 9px;
-  color: var(--ink-700);
-  background: var(--surface);
-  text-decoration: none;
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.top-tabs button {
-  min-height: 30px;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0 9px;
-  color: var(--ink-700);
-  background: var(--surface);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.top-tabs a:hover,
-.top-tabs button:hover,
-.top-tabs .active {
-  border-color: rgba(216, 185, 107, 0.52);
-  background: rgba(216, 185, 107, 0.12);
-  color: #fff7df;
 }
 
 .contract-list {
@@ -763,18 +699,11 @@ select.field-invalid,
 }
 
 .contract-date-tools {
-  display: grid;
-  grid-template-columns: auto minmax(132px, 170px) minmax(220px, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  border: 1px solid rgba(216, 185, 107, 0.22);
-  border-radius: 8px;
-  padding: 6px;
-  background: rgba(216, 185, 107, 0.06);
-}
-
-.contract-date-tools.without-date-value {
-  grid-template-columns: auto minmax(260px, 1fr);
+  padding-block: 2px;
 }
 
 .date-mode-tabs {
@@ -805,15 +734,7 @@ select.field-invalid,
 }
 
 .date-filter-field {
-  display: grid;
-  gap: 4px;
-}
-
-.date-filter-field span {
-  color: var(--ink-500);
-  font-size: 10px;
-  font-weight: 900;
-  text-transform: uppercase;
+  width: min(100%, 154px);
 }
 
 .date-filter-field input {
@@ -826,34 +747,6 @@ select.field-invalid,
   color: #ffffff;
   font: inherit;
   font-size: 11px;
-}
-
-.date-filter-summary {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 5px;
-  justify-self: end;
-}
-
-.date-filter-summary span,
-.date-filter-summary strong {
-  min-height: 24px;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid rgba(216, 185, 107, 0.22);
-  border-radius: 999px;
-  padding: 0 7px;
-  background: rgba(7, 16, 24, 0.5);
-  color: var(--ink-700);
-  font-size: 10px;
-  font-weight: 850;
-}
-
-.date-filter-summary strong:last-child {
-  color: #fff7df;
-  background: rgba(216, 185, 107, 0.13);
 }
 
 .contract-header,
@@ -908,6 +801,52 @@ select.field-invalid,
   font-size: 10px;
 }
 
+.client-details-button {
+  width: fit-content;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--brand-500);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.client-details-button:hover {
+  text-decoration: underline;
+}
+
+.client-dialog {
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-700);
+  box-shadow: 0 22px 48px rgb(0 0 0 / 40%);
+}
+
+.client-dialog::backdrop {
+  background: rgb(6 12 18 / 72%);
+}
+
+.client-dialog dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 12px;
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+.client-dialog dt {
+  color: var(--ink-500);
+}
+
+.client-dialog dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .status-badge {
   width: fit-content;
   max-width: 100%;
@@ -945,28 +884,6 @@ select.field-invalid,
   color: var(--ink-500);
   font-size: 11px;
   font-weight: 800;
-}
-
-.contracts-total {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 1px solid rgba(216, 185, 107, 0.34);
-  border-radius: 8px;
-  padding: 7px 9px;
-  background: rgba(216, 185, 107, 0.1);
-}
-
-.contracts-total span {
-  color: var(--ink-500);
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.contracts-total strong {
-  color: #ffffff;
-  font-size: 14px;
 }
 
 .row-actions {
@@ -1164,7 +1081,8 @@ select.field-invalid,
 
 .intake-form fieldset {
   display: grid;
-  gap: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
   min-width: 0;
   margin: 0;
   padding: 8px;
@@ -1189,62 +1107,52 @@ select.field-invalid,
 
 .intake-form input,
 .intake-form select {
-  min-height: 31px;
+  min-width: 0;
+  min-height: 34px;
   box-sizing: border-box;
   padding: 0 8px;
   color: var(--ink-700);
+  font-size: 12px;
   font-weight: 500;
 }
 
-.intake-form small {
-  color: var(--ink-500);
-  font-size: 10px;
-  font-weight: 700;
+.client-details-button:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
 }
 
-@container (max-width: 920px) {
+@container (max-width: 800px) {
   .contract-header {
     display: none;
   }
 
   .contract-row {
-    grid-template-columns: 1fr;
-    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
     padding: 9px;
   }
 
-  .contract-row > *:not(:first-child):not(.row-actions) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    border-top: 1px solid rgba(216, 185, 107, 0.12);
-    padding-top: 6px;
+  .contract-row > div:first-child,
+  .row-actions {
+    grid-column: 1 / -1;
   }
 
-  .contract-row > *[data-label]::before {
+  .contract-row > [data-label]:not(.row-actions, .status-badge) {
+    display: grid;
+    gap: 2px;
+  }
+
+  .contract-row > [data-label]:not(.row-actions, .status-badge)::before {
     content: attr(data-label);
-    flex: 0 0 auto;
     color: var(--ink-500);
     font-size: 10px;
     font-weight: 900;
     text-transform: uppercase;
   }
 
-  .contract-row .status-badge {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-  }
-
   .row-actions {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, 28px);
-    justify-content: end;
-    gap: 5px;
     border-top: 1px solid rgba(216, 185, 107, 0.12);
-    padding-top: 6px;
+    padding-top: 4px;
   }
 
   .row-actions .icon-button {
@@ -1253,22 +1161,10 @@ select.field-invalid,
   }
 }
 
-.email-field {
-  min-height: 31px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  padding: 0 8px;
-  color: var(--brand-500);
-}
-
-.email-field input {
-  min-height: auto;
-  border: 0;
-  padding: 0;
+@container (480px <= width <= 800px) {
+  .contract-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .report-print-only {
@@ -1346,6 +1242,7 @@ select.field-invalid,
 
   .sidebar {
     position: static;
+    min-height: 0;
     height: auto;
     padding: 12px;
     flex-direction: column;
@@ -1357,23 +1254,11 @@ select.field-invalid,
     overflow-x: auto;
   }
 
-  .security-panel {
-    margin-top: 0;
-    flex: 1 1 260px;
-  }
+}
 
-  .topbar,
-  .content-grid,
+@media (max-width: 940px) {
   .content-grid.clean {
     grid-template-columns: 1fr;
-  }
-
-  .contract-date-tools {
-    grid-template-columns: 1fr;
-  }
-
-  .date-filter-summary {
-    justify-content: flex-start;
   }
 }
 
@@ -1393,8 +1278,7 @@ select.field-invalid,
   .brand-hero,
   .topbar,
   .tenant-bar,
-  .top-tabs,
-  .metric-grid,
+  .client-dialog,
   .system-message,
   .content-grid,
   .site-footer {
@@ -1454,11 +1338,6 @@ select.field-invalid,
   .auth-card {
     gap: 12px;
     padding: 12px;
-  }
-
-  .auth-card img {
-    height: 118px;
-    object-fit: contain;
   }
 
   .payment-box {
@@ -1547,20 +1426,11 @@ select.field-invalid,
     font-size: 11px;
   }
 
-  .security-panel {
-    display: none;
-  }
-
   .workspace {
     width: 100%;
     max-width: 100vw;
     padding: 10px;
     gap: 9px;
-  }
-
-  .brand-hero {
-    height: clamp(92px, 24vw, 118px);
-    padding: 3px;
   }
 
   h1 {
@@ -1571,41 +1441,9 @@ select.field-invalid,
     font-size: 16px;
   }
 
-  .title-support {
-    font-size: 11px;
-  }
-
-  .tenant-bar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .tenant-bar .ghost-button {
-    width: 100%;
-  }
-
-  .metric-grid,
-  .metric-grid.compact {
-    grid-template-columns: 1fr;
-  }
-
   .topbar {
-    gap: 10px;
-    align-items: stretch;
-  }
-
-  .topbar-actions,
-  .search-box {
-    width: 100%;
-  }
-
-  .topbar-actions {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-
-  .search-box {
-    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .primary-button,
@@ -1613,17 +1451,17 @@ select.field-invalid,
     width: 100%;
   }
 
+  .panel-heading .ghost-button,
+  .tenant-bar .ghost-button {
+    width: auto;
+  }
+
   .panel {
     padding: 9px;
   }
 
   .metric-card {
-    min-height: auto;
-    padding: 9px;
-  }
-
-  .metric-icon {
-    margin-bottom: 6px;
+    padding: 7px;
   }
 
   .contract-tabs {
@@ -1634,15 +1472,6 @@ select.field-invalid,
     min-height: 24px;
     padding: 0 7px;
     font-size: 10px;
-  }
-
-  .metric-grid.compact,
-  .contract-row {
-    grid-template-columns: 1fr;
-  }
-
-  .contract-header {
-    display: none;
   }
 
   .site-footer {
@@ -1664,88 +1493,25 @@ select.field-invalid,
     justify-content: center;
   }
 
-  .brand,
-  .panel-heading {
+  .brand {
     align-items: flex-start;
   }
 
-  .panel-heading {
-    flex-direction: column;
-  }
-
-  .top-tabs {
-    margin-inline: -10px;
-    padding-inline: 10px;
-  }
-
-  .top-tabs a,
-  .top-tabs button {
-    min-height: 28px;
-    padding: 0 8px;
-    font-size: 10px;
-  }
-
-  .contract-row {
-    gap: 7px;
-    padding: 9px;
-  }
-
-  .contract-row > *:not(:first-child):not(.row-actions) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    border-top: 1px solid rgba(216, 185, 107, 0.12);
-    padding-top: 6px;
-  }
-
-  .contract-row > *[data-label]::before {
-    content: attr(data-label);
-    color: var(--ink-500);
-    font-size: 10px;
-    font-weight: 900;
-    text-transform: uppercase;
-  }
-
-  .contract-row .status-badge {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-  }
-
-  .row-actions {
-    display: grid;
-    grid-template-columns: repeat(3, 28px);
-    justify-content: end;
-    gap: 5px;
-    border-top: 1px solid rgba(216, 185, 107, 0.12);
-    padding-top: 6px;
-  }
-
   .row-actions .icon-button {
-    width: 28px;
-    height: 28px;
-    min-height: 28px;
+    width: 32px;
+    height: 32px;
   }
 
-  .status-cycle-button {
-    min-width: 0;
-  }
-
-  .date-filter-summary {
-    display: grid;
-    grid-template-columns: 1fr;
+  .intake-form input,
+  .intake-form select {
+    min-height: 36px;
+    font-size: 16px;
   }
 
   .report-summary,
   .report-table > div,
   .report-preview header {
     grid-template-columns: 1fr;
-  }
-
-  .contracts-total {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .admin-row {
@@ -1770,7 +1536,6 @@ select.field-invalid,
   .panel,
   .metric-card,
   .tenant-bar,
-  .contracts-total,
   .contract-row {
     border-radius: 7px;
   }
@@ -1816,14 +1581,6 @@ select.field-invalid,
     gap: 10px;
   }
 
-  .brand-hero {
-    height: 86px;
-  }
-
-  .topbar {
-    gap: 8px;
-  }
-
   h1 {
     font-size: 18px;
   }
@@ -1832,7 +1589,6 @@ select.field-invalid,
     font-size: 15px;
   }
 
-  .title-support,
   .tenant-bar span {
     font-size: 10px;
   }
@@ -1846,24 +1602,11 @@ select.field-invalid,
     font-size: 11px;
   }
 
-  .contract-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .contract-tabs button {
-    width: 100%;
-    min-height: 24px;
-    padding: 0 7px;
-    font-size: 10px;
-  }
-
   .contract-row {
     padding: 8px;
   }
 
-  .contract-row strong,
-  .contracts-total strong {
+  .contract-row strong {
     font-size: 13px;
   }
 
@@ -1871,21 +1614,6 @@ select.field-invalid,
   .contract-row small,
   .contract-row time {
     font-size: 10px;
-  }
-
-  .contract-row > *[data-label]::before {
-    font-size: 10px;
-  }
-
-  .intake-form fieldset {
-    padding: 8px;
-  }
-
-  .intake-form input,
-  .intake-form select {
-    min-height: 31px;
-    padding: 0 8px;
-    font-size: 11px;
   }
 
   .footer-socials {
