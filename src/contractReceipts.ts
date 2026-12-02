@@ -130,6 +130,37 @@ function monthlyInterestCents(balance: number, ratePercent: number) {
     : 0
 }
 
+export function accruedContractInterest(contract: ReceiptContract, duration: string, closed: boolean, today: string) {
+  const available = contract.receipts.filter(({ date, month }) => date ? date <= today : month <= today.slice(0, 7))
+  const received = sumReceipts(available).interestCents
+  const settlement = available.find(({ kind }) => kind === 'settlement')
+  if (closed && !settlement) return { accrued: undefined, received, unpaid: 0 }
+
+  const settlementDay = settlement && (settlement.date ?? monthEndDate(settlement.month))
+  const through = settlementDay && settlementDay < today ? settlementDay : today
+  const reductions = available
+    .filter(({ principalCents }) => principalCents > 0)
+    .map(({ date, month, principalCents }) => ({ date: date ?? monthEndDate(month), principalCents }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+
+  let balance = contract.principalCents
+  let accrued = 0
+  let nextReduction = 0
+  for (const due of monthlyPaymentDates(contract.startDate, through, duration)) {
+    while (nextReduction < reductions.length && reductions[nextReduction].date < due) {
+      balance = Math.max(0, balance - reductions[nextReduction].principalCents)
+      nextReduction++
+    }
+    accrued += monthlyInterestCents(balance, contract.ratePercent)
+  }
+  return { accrued, received, unpaid: closed || settlement ? 0 : Math.max(0, accrued - received) }
+}
+
+function monthEndDate(month: string) {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return `${month}-${monthlyDueDay(year, monthNumber, 31)}`
+}
+
 export function contractFinancials(contract: ReceiptContract) {
   const { interestCents, principalCents, totalCents } = sumReceipts(contract.receipts)
   const balance = remainingPrincipal(contract, principalCents)

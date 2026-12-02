@@ -70,7 +70,6 @@
   font-weight: 750;
 }
 
-.receipt-balance { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .receipt-balance > div:last-child dd { color: var(--brand-500); }
 .receipt-totals { margin: 2px 0; }
 .receipt-date-row { align-items: end; }

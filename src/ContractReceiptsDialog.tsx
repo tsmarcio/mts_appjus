@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { X } from 'lucide-react'
-import { contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, sumReceipts, validatePayment } from './contractReceipts'
+import { accruedContractInterest, contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, validatePayment } from './contractReceipts'
 import type { ContractPayment, ContractReceipt, ReceiptContract } from './contractReceipts'
 import './ContractReceipts.css'
 
 type Props = {
   client: string
+  closed: boolean
   contract: ReceiptContract
   duration: string
   onRegisterHistory?: (start: string, through: string) => Promise<string | undefined>
@@ -14,10 +15,11 @@ type Props = {
   onClose: () => void
 }
 
-export function ContractReceiptsDialog({ client, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
+export function ContractReceiptsDialog({ client, closed, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const attempt = useRef<ContractPayment>(null)
   const today = paymentCalendar().dateKey
+  const retroactive = accruedContractInterest(contract, duration, closed, today)
   const closing = contract.receipts.find(({ kind }) => kind === 'settlement')
   const lastDate = closing && (closing.date ?? (
     today.startsWith(closing.month)
@@ -144,9 +146,10 @@ export function ContractReceiptsDialog({ client, contract, duration, onRegisterH
 
       <div aria-label="Dados e histórico do pagamento" className="receipt-dialog-content" role="region" tabIndex={0}>
         <dl className="receipt-balance">
-          <div><dt>Valor do contrato</dt><dd>{formatReceiptCents(contract.principalCents)}</dd></div>
-          <div><dt>Juros recebidos</dt><dd>{formatReceiptCents(sumReceipts(contract.receipts).interestCents)}</dd></div>
-          <div><dt>Saldo atual</dt><dd>{formatReceiptCents(currentBalance)}</dd></div>
+          <div><dt>Saldo do principal</dt><dd>{formatReceiptCents(currentBalance)}</dd></div>
+          <div><dt>Juros recebidos</dt><dd>{formatReceiptCents(retroactive.received)}</dd></div>
+          <div><dt>Juros acumulados</dt><dd>{retroactive.accrued === undefined ? '—' : formatReceiptCents(retroactive.accrued)}</dd></div>
+          {!closed ? <div><dt>Juros em aberto</dt><dd>{formatReceiptCents(retroactive.unpaid)}</dd></div> : null}
         </dl>
 
         {onRegisterHistory ? (

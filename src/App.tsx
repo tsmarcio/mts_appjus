@@ -19,7 +19,7 @@ import './ContractsWorkspace.css'
 import { ContractPagination } from './ContractPagination'
 import { ContractReceiptsDialog } from './ContractReceiptsDialog'
 import { ContractReport } from './ContractReport'
-import { contractFinancials, createLocalInterestReceipts, formatReceiptCents, formatReceiptDay, monthlyPaymentDates, normalizeReceipt, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, sumReceipts, validatePayment } from './contractReceipts'
+import { accruedContractInterest, contractFinancials, createLocalInterestReceipts, formatReceiptCents, formatReceiptDay, monthlyPaymentDates, normalizeReceipt, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, sumReceipts, validatePayment } from './contractReceipts'
 import type { ContractPayment, ContractReceipt, ReceiptRow } from './contractReceipts'
 import { FormField } from './FormField'
 import { WorkspaceNavigation } from './Navigation'
@@ -2015,7 +2015,9 @@ function App() {
                   ) : pagedContracts.length > 0 ? (
                     pagedContracts.map((contract) => {
                       const reminderUrl = contract.status === 'closed' ? null : getDebtReminderUrl(contract)
-                      const amounts = contractFinancials(getReceiptTerms(contract))
+                      const terms = getReceiptTerms(contract)
+                      const amounts = contractFinancials(terms)
+                      const retroactive = accruedContractInterest(terms, contract.duration, contract.status === 'closed', today)
                       return (
                         <div className="contract-row" key={contract.id}>
                           <div className="contract-identity">
@@ -2040,7 +2042,10 @@ function App() {
                             <strong className="contract-money contract-principal" data-label="Valor do contrato">{contract.value}</strong>
                             <strong className="contract-money contract-balance" data-label="Saldo do principal">{formatReceiptCents(amounts.balance)}</strong>
                             <strong className="contract-money" data-label="Juros 30D" title="Taxa do contrato aplicada ao saldo atual do principal">{formatReceiptCents(amounts.interest30)}</strong>
-                            <strong className="contract-money" data-label="Juros acumulados" title="Total de juros já recebidos neste contrato">{formatReceiptCents(amounts.interest)}</strong>
+                            <div className="contract-money" data-label="Juros acumulados" title="Juros gerados nos vencimentos desde a data inicial">
+                              <strong>{retroactive.accrued === undefined ? '—' : formatReceiptCents(retroactive.accrued)}</strong>
+                              <small className="contract-interest-received">Recebidos {formatReceiptCents(retroactive.received)}</small>
+                            </div>
                             <strong className="contract-money" data-label="Valor integral pago" title="Valor do principal após a quitação">{formatReceiptCents(amounts.paidPrincipal)}</strong>
                             <strong className="contract-money contract-total" data-label="Total recebido" title="Principal e juros efetivamente recebidos, incluindo pagamentos parciais">{formatReceiptCents(amounts.total)}</strong>
                           </div>
@@ -2302,7 +2307,7 @@ function App() {
                   ) : null}
                   <dl className="agreement-interest" aria-live="polite">
                     <div><dt>Juros 30D</dt><dd>{formatReceiptCents((editingContract ? editingContract.status === 'closed' : Boolean(initialSettlement)) ? 0 : agreementFinancials.interest30)}</dd></div>
-                    <div><dt>Juros acumulados</dt><dd>{formatReceiptCents(editingContract ? agreementFinancials.interest : (recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
+                    <div><dt>{editingContract ? 'Juros recebidos' : 'Juros a registrar'}</dt><dd>{formatReceiptCents(editingContract ? agreementFinancials.interest : (recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
                   </dl>
                   {!editingContract ? <>
                   <label className="agreement-settlement-check">
@@ -2438,6 +2443,7 @@ function App() {
         {receiptsContract ? (
           <ContractReceiptsDialog
             client={receiptsContract.clientName}
+            closed={receiptsContract.status === 'closed'}
             contract={getReceiptTerms(receiptsContract)}
             duration={receiptsContract.duration}
             onRegisterHistory={allowExistingHistory ? registerExistingHistory : undefined}

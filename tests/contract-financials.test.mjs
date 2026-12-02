@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contractFinancials, monthlyPaymentDates, planPaymentCorrection, validatePayment } from '../src/contractReceipts.ts'
+import { accruedContractInterest, contractFinancials, monthlyPaymentDates, planPaymentCorrection, validatePayment } from '../src/contractReceipts.ts'
 import { dashboardMetrics, dashboardRange, interestCalendar } from '../src/dashboardMetrics.ts'
 
 const base = { startDate: '2025-01-31', principalCents: 350000, ratePercent: 30, receipts: [] }
@@ -11,6 +11,30 @@ const receipt = (id, date, principalCents, interestCents, kind = 'payment') => (
 test('retroactive installments use month ends and respect the fixed term', () => {
   assert.deepEqual(monthlyPaymentDates('2024-01-31', '2024-05-31', '2'), ['2024-02-29', '2024-03-31'])
   assert.deepEqual(monthlyPaymentDates(base.startDate, '2025-03-30', 'indefinite'), ['2025-02-28'])
+})
+
+test('accrued interest counts all due cycles on an open contract independently of payments', () => {
+  const paula = {
+    startDate: '2026-04-30', principalCents: 45000, ratePercent: 30,
+    receipts: [receipt('may', '2026-05-30', 0, 12000)],
+  }
+  assert.deepEqual(accruedContractInterest(paula, 'indefinite', false, '2026-12-02'),
+    { accrued: 94500, received: 12000, unpaid: 82500 })
+  assert.deepEqual(accruedContractInterest(paula, '3', false, '2026-12-02'),
+    { accrued: 40500, received: 12000, unpaid: 28500 })
+})
+
+test('accrued interest lowers the balance after each abatement and stops on the settlement date', () => {
+  const contract = {
+    ...base, receipts: [
+      receipt('partial', '2025-02-28', 100000, 2000),
+      receipt('settlement', '2025-04-30', 250000, 5000, 'settlement'),
+    ],
+  }
+  assert.deepEqual(accruedContractInterest(contract, 'indefinite', true, '2025-09-30'),
+    { accrued: 255000, received: 7000, unpaid: 0 })
+  assert.deepEqual(accruedContractInterest({ ...base, receipts: [] }, 'indefinite', true, '2025-09-30'),
+    { accrued: undefined, received: 0, unpaid: 0 })
 })
 
 test('partial settlement, full settlement, and reversing principal reconcile cash and balance', () => {

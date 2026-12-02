@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
 import { currentPeriodValue, dashboardMetrics, dashboardRange, interestCalendar } from './dashboardMetrics'
 import type { DashboardContract } from './dashboardMetrics'
-import { formatReceiptCents as money, formatReceiptDay, paymentCalendar, remainingPrincipal } from './contractReceipts'
+import { accruedContractInterest, formatReceiptCents as money, formatReceiptDay, paymentCalendar, remainingPrincipal } from './contractReceipts'
 import './Dashboard.css'
 
 type Period = 'month' | 'year'
@@ -67,6 +67,7 @@ export function FinancialDashboard({ contracts }: { contracts: PortfolioContract
     .map((contract) => ({
       ...contract,
       principal: remainingPrincipal({ ...contract, receipts: contract.receipts.filter(({ date, month }) => date ? date <= today : month <= today.slice(0, 7)) }),
+      unpaidInterest: accruedContractInterest(contract, contract.duration, false, today).unpaid,
     })).sort((a, b) => a.client.localeCompare(b.client, 'pt-BR') || a.id.localeCompare(b.id)), [contracts, today])
   const selectedContract = open.find(({ id }) => id === contractId)
   const principal = selectedContract?.principal ?? open.reduce((sum, contract) => sum + contract.principal, 0)
@@ -159,6 +160,7 @@ export function FinancialDashboard({ contracts }: { contracts: PortfolioContract
           <h2>Juros acumulados</h2>
           <strong>{money(current.accumulatedInterest)}</strong>
           <span>Juros recebidos desde o início até hoje, {formatReceiptDay(today)}.</span>
+          <span>Retroativos em aberto {money(open.reduce((sum, contract) => sum + contract.unpaidInterest, 0))}</span>
         </article>
       </div>
 
