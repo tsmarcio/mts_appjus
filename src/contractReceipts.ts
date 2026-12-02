@@ -130,11 +130,12 @@ function monthlyInterestCents(balance: number, ratePercent: number) {
     : 0
 }
 
-export function accruedContractInterest(contract: ReceiptContract, duration: string, closed: boolean, today: string) {
+export function accruedContractInterest(contract: ReceiptContract, duration: string, closed: boolean, today: string, includeSchedule = false) {
+  const installments: { date: string; interest: number; upcoming: boolean }[] = []
   const available = contract.receipts.filter(({ date, month }) => date ? date <= today : month <= today.slice(0, 7))
   const received = sumReceipts(available).interestCents
   const settlement = available.find(({ kind }) => kind === 'settlement')
-  if (closed && !settlement) return { accrued: undefined, received, unpaid: 0 }
+  if (closed && !settlement) return { accrued: undefined, received, unpaid: 0, installments }
 
   const settlementDay = settlement && (settlement.date ?? monthEndDate(settlement.month))
   const through = settlementDay && settlementDay < today ? settlementDay : today
@@ -146,14 +147,23 @@ export function accruedContractInterest(contract: ReceiptContract, duration: str
   let balance = contract.principalCents
   let accrued = 0
   let nextReduction = 0
-  for (const due of monthlyPaymentDates(contract.startDate, through, duration)) {
+  const [year, month] = today.split('-').map(Number)
+  const lastMonth = includeSchedule && !closed && !settlement
+    ? new Date(Date.UTC(year, month + 3, 0)).toISOString().slice(0, 10)
+    : through
+  let upcomingCount = 0
+  for (const due of monthlyPaymentDates(contract.startDate, lastMonth, duration)) {
     while (nextReduction < reductions.length && reductions[nextReduction].date < due) {
       balance = Math.max(0, balance - reductions[nextReduction].principalCents)
       nextReduction++
     }
-    accrued += monthlyInterestCents(balance, contract.ratePercent)
+    const interest = monthlyInterestCents(balance, contract.ratePercent)
+    const upcoming = due > through
+    if (upcoming && ++upcomingCount > 3) break
+    if (!upcoming) accrued += interest
+    if (includeSchedule) installments.push({ date: due, interest, upcoming })
   }
-  return { accrued, received, unpaid: closed || settlement ? 0 : Math.max(0, accrued - received) }
+  return { accrued, received, unpaid: closed || settlement ? 0 : Math.max(0, accrued - received), installments }
 }
 
 function monthEndDate(month: string) {

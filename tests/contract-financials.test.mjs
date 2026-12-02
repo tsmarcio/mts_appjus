@@ -19,9 +19,17 @@ test('accrued interest counts all due cycles on an open contract independently o
     receipts: [receipt('may', '2026-05-30', 0, 12000)],
   }
   assert.deepEqual(accruedContractInterest(paula, 'indefinite', false, '2026-12-02'),
-    { accrued: 94500, received: 12000, unpaid: 82500 })
+    { accrued: 94500, received: 12000, unpaid: 82500, installments: [] })
   assert.deepEqual(accruedContractInterest(paula, '3', false, '2026-12-02'),
-    { accrued: 40500, received: 12000, unpaid: 28500 })
+    { accrued: 40500, received: 12000, unpaid: 28500, installments: [] })
+  const schedule = accruedContractInterest(paula, 'indefinite', false, '2026-12-02', true)
+  assert.equal(schedule.accrued, 94500)
+  assert.deepEqual(schedule.installments.filter(({ upcoming }) => upcoming), [
+    { date: '2026-12-30', interest: 13500, upcoming: true },
+    { date: '2027-01-30', interest: 13500, upcoming: true },
+    { date: '2027-02-28', interest: 13500, upcoming: true },
+  ])
+  assert.equal(accruedContractInterest(paula, '7', false, '2026-12-02', true).installments.length, 7)
 })
 
 test('accrued interest lowers the balance after each abatement and stops on the settlement date', () => {
@@ -32,9 +40,9 @@ test('accrued interest lowers the balance after each abatement and stops on the 
     ],
   }
   assert.deepEqual(accruedContractInterest(contract, 'indefinite', true, '2025-09-30'),
-    { accrued: 255000, received: 7000, unpaid: 0 })
+    { accrued: 255000, received: 7000, unpaid: 0, installments: [] })
   assert.deepEqual(accruedContractInterest({ ...base, receipts: [] }, 'indefinite', true, '2025-09-30'),
-    { accrued: undefined, received: 0, unpaid: 0 })
+    { accrued: undefined, received: 0, unpaid: 0, installments: [] })
 })
 
 test('partial settlement, full settlement, and reversing principal reconcile cash and balance', () => {

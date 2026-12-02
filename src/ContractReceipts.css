@@ -71,6 +71,29 @@
 }
 
 .receipt-balance > div:last-child dd { color: var(--brand-500); }
+.receipt-interest-calendar {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipt-interest-calendar th,
+.receipt-interest-calendar td {
+  padding: 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.receipt-interest-calendar th:not(:first-child),
+.receipt-interest-calendar td:not(:first-child) { text-align: right; }
+
+.receipt-interest-calendar small {
+  display: block;
+  color: var(--ink-500);
+  font-size: 10px;
+}
 .receipt-totals { margin: 2px 0; }
 .receipt-date-row { align-items: end; }
 

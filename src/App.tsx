@@ -2045,6 +2045,7 @@ function App() {
                             <div className="contract-money" data-label="Juros acumulados" title="Juros gerados nos vencimentos desde a data inicial">
                               <strong>{retroactive.accrued === undefined ? '—' : formatReceiptCents(retroactive.accrued)}</strong>
                               <small className="contract-interest-received">Recebidos {formatReceiptCents(retroactive.received)}</small>
+                              {retroactive.unpaid > 0 ? <small className="contract-interest-received">Em aberto {formatReceiptCents(retroactive.unpaid)}</small> : null}
                             </div>
                             <strong className="contract-money" data-label="Valor integral pago" title="Valor do principal após a quitação">{formatReceiptCents(amounts.paidPrincipal)}</strong>
                             <strong className="contract-money contract-total" data-label="Total recebido" title="Principal e juros efetivamente recebidos, incluindo pagamentos parciais">{formatReceiptCents(amounts.total)}</strong>
@@ -2443,7 +2444,7 @@ function App() {
         {receiptsContract ? (
           <ContractReceiptsDialog
             client={receiptsContract.clientName}
-            closed={receiptsContract.status === 'closed'}
+            status={receiptsContract.status}
             contract={getReceiptTerms(receiptsContract)}
             duration={receiptsContract.duration}
             onRegisterHistory={allowExistingHistory ? registerExistingHistory : undefined}

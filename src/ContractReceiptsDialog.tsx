@@ -7,7 +7,7 @@ import './ContractReceipts.css'
 
 type Props = {
   client: string
-  closed: boolean
+  status: 'active' | 'paused' | 'overdue' | 'closed'
   contract: ReceiptContract
   duration: string
   onRegisterHistory?: (start: string, through: string) => Promise<string | undefined>
@@ -15,11 +15,18 @@ type Props = {
   onClose: () => void
 }
 
-export function ContractReceiptsDialog({ client, closed, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
+export function ContractReceiptsDialog({ client, status, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const attempt = useRef<ContractPayment>(null)
   const today = paymentCalendar().dateKey
-  const retroactive = accruedContractInterest(contract, duration, closed, today)
+  const closed = status === 'closed'
+  const retroactive = accruedContractInterest(contract, duration, closed, today, true)
+  const schedule = retroactive.installments.filter(({ interest, upcoming }) => interest > 0 && (!upcoming || status === 'active'))
+  const interestByMonth = new Map<string, number>()
+  for (const { date, month, interestCents } of contract.receipts) {
+    if (date ? date > today : month > today.slice(0, 7)) continue
+    interestByMonth.set(month, (interestByMonth.get(month) ?? 0) + interestCents)
+  }
   const closing = contract.receipts.find(({ kind }) => kind === 'settlement')
   const lastDate = closing && (closing.date ?? (
     today.startsWith(closing.month)
@@ -151,6 +158,24 @@ export function ContractReceiptsDialog({ client, closed, contract, duration, onR
           <div><dt>Juros acumulados</dt><dd>{retroactive.accrued === undefined ? '—' : formatReceiptCents(retroactive.accrued)}</dd></div>
           {!closed ? <div><dt>Juros em aberto</dt><dd>{formatReceiptCents(retroactive.unpaid)}</dd></div> : null}
         </dl>
+
+        {schedule.length > 0 ? (
+          <details className="receipt-import">
+            <summary>Ver juros mês a mês</summary>
+            <table className="receipt-interest-calendar">
+              <thead><tr><th scope="col">Vencimento</th><th scope="col">Juros</th><th scope="col">Recebido no mês</th></tr></thead>
+              <tbody>
+                {[...schedule].reverse().map(({ date, interest, upcoming }) => (
+                  <tr key={date}>
+                    <td><time dateTime={date}>{formatReceiptDay(date)}</time></td>
+                    <td>{formatReceiptCents(interest)}{upcoming ? <small>Previsto</small> : null}</td>
+                    <td>{upcoming ? '—' : formatReceiptCents(interestByMonth.get(date.slice(0, 7)) ?? 0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        ) : null}
 
         {onRegisterHistory ? (
           <details className="receipt-import">
