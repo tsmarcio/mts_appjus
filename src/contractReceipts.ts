@@ -130,7 +130,7 @@ function monthlyInterestCents(balance: number, ratePercent: number) {
     : 0
 }
 
-export function upcomingContractInterest(contract: ReceiptContract, duration: string, today: string) {
+export function upcomingContractInterest(contract: ReceiptContract, duration: string, today: string, includeToday = false) {
   const monthlyInterest = contractFinancials(contract).interest30
   if (monthlyInterest <= 0) return []
   const paid = new Map<string, number>()
@@ -138,7 +138,7 @@ export function upcomingContractInterest(contract: ReceiptContract, duration: st
   const [year, month] = today.split('-').map(Number)
   const through = new Date(Date.UTC(year, month + 3, 0)).toISOString().slice(0, 10)
   return monthlyPaymentDates(contract.startDate, through, duration)
-    .filter((date) => date > today)
+    .filter((date) => includeToday ? date >= today : date > today)
     .map((date) => ({ date, interest: Math.max(0, monthlyInterest - (paid.get(date.slice(0, 7)) ?? 0)) }))
     .filter(({ interest }) => interest > 0)
     .slice(0, 3)

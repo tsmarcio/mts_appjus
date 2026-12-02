@@ -85,7 +85,12 @@ begin
   end;
   assert exists (select 1 from public.operations o join public.clients c on c.id = o.client_id where o.id = target
     and c.full_name = 'Regression edited'), 'Rejected edit changed the client';
+  update public.operations set last_contacted_on = '2025-02-01', follow_up_on = '2025-02-08' where id = target and tenant_id = tenant;
+  assert exists (select 1 from public.operations where id = target and last_contacted_on = '2025-02-01' and follow_up_on = '2025-02-08'),
+    'Contract contact dates were not persisted';
   perform set_config('request.jwt.claim.sub', gen_random_uuid()::text, true);
+  update public.operations set follow_up_on = null where id = target and tenant_id = tenant;
+  assert not found, 'Unauthorized contact update';
   begin
     perform public.update_agreement(tenant, target, version, '{"full_name":"Unauthorized edit"}', terms);
     raise exception 'Expected tenant guard' using errcode = 'XX000';

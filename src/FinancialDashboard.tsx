@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
 import { dashboardMetrics, dashboardRange, previousDashboardMonth, receivedInterestCalendar } from './dashboardMetrics'
-import type { DashboardContract } from './dashboardMetrics'
+import { ContractContacts } from './UpcomingContacts'
+import type { ContactContract, ContactDates } from './contractContacts'
 import { formatReceiptCents as money, formatReceiptDay, formatReceiptMonth, remainingPrincipal } from './contractReceipts'
 import './Dashboard.css'
 
 type AccumulationPeriod = 'all' | 'month' | 'year'
-type PortfolioContract = DashboardContract & { id: string; client: string }
-
-export function FinancialDashboard({ contracts, today }: { contracts: PortfolioContract[]; today: string }) {
+export function FinancialDashboard({ contracts, today, onSaveContact }: {
+  contracts: ContactContract[]
+  today: string
+  onSaveContact: (id: string, dates: ContactDates) => Promise<string | undefined>
+}) {
   const [selectedYear, setSelectedYear] = useState<string | null>(null)
   const [accumulationPeriod, setAccumulationPeriod] = useState<AccumulationPeriod>('all')
   const [accumulationMonth, setAccumulationMonth] = useState<string | null>(null)
@@ -123,22 +126,25 @@ export function FinancialDashboard({ contracts, today }: { contracts: PortfolioC
           </div>
         </section>
 
-        <section className="finance-panel" aria-labelledby="portfolio-title">
-          <header className="finance-panel-header">
-            <h2 id="portfolio-title"><Wallet size={19} aria-hidden="true" /> Carteira de contratos</h2>
-          </header>
-          <div className="finance-chart-total">
-            <strong>{money(principal)}</strong>
-            <span>Saldo de principal em aberto · {selectedContract ? selectedContract.client : open.length + ' contratos'}</span>
-          </div>
-          <div className="finance-card-filter">
-            <select aria-label="Contrato da carteira" value={selectedContract?.id ?? ''} onChange={(event) => setContractId(event.target.value)}>
-              <option value="">Total em aberto</option>
-              {open.map(({ id, client }) => <option key={id} value={id}>{client} ({id})</option>)}
-            </select>
-          </div>
-          <a className="finance-contract-link" href="#contratos">Ver contratos <ArrowRight size={15} aria-hidden="true" /></a>
-        </section>
+        <div className="finance-portfolio-stack">
+          <section className="finance-panel" aria-labelledby="portfolio-title">
+            <header className="finance-panel-header">
+              <h2 id="portfolio-title"><Wallet size={19} aria-hidden="true" /> Carteira de contratos</h2>
+            </header>
+            <div className="finance-chart-total">
+              <strong>{money(principal)}</strong>
+              <span>Saldo de principal em aberto · {selectedContract ? selectedContract.client : open.length + ' contratos'}</span>
+            </div>
+            <div className="finance-card-filter">
+              <select aria-label="Contrato da carteira" value={selectedContract?.id ?? ''} onChange={(event) => setContractId(event.target.value)}>
+                <option value="">Total em aberto</option>
+                {open.map(({ id, client }) => <option key={id} value={id}>{client} ({id})</option>)}
+              </select>
+            </div>
+            <a className="finance-contract-link" href="#contratos">Ver contratos <ArrowRight size={15} aria-hidden="true" /></a>
+          </section>
+          <ContractContacts contracts={open} today={today} onSave={onSaveContact} />
+        </div>
       </div>
     </section>
   )

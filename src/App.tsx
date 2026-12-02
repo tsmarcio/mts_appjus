@@ -24,6 +24,7 @@ import type { ContractPayment, ContractReceipt, ReceiptRow } from './contractRec
 import { FormField } from './FormField'
 import { WorkspaceNavigation } from './Navigation'
 import { FinancialDashboard } from './FinancialDashboard'
+import type { ContactDates } from './contractContacts'
 import { WorkspaceFooter } from './WorkspaceFooter'
 import { useWorkspaceView } from './workspaceRoutes'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
@@ -52,6 +53,8 @@ type Contract = {
   interestPercent: number
   receipts: ContractReceipt[]
   statusEvents?: { id: number; date: string; status: ContractStatus }[]
+  lastContactedOn?: string | null
+  followUpOn?: string | null
 }
 
 type Tenant = {
@@ -82,6 +85,8 @@ type OperationRow = {
   due_date: string | null
   client_id: string
   updated_at?: string
+  last_contacted_on?: string | null
+  follow_up_on?: string | null
   contract_receipts?: ReceiptRow[] | null
   operation_status_events?: { id: number; effective_date: string; status: ContractStatus }[] | null
   clients:
@@ -237,6 +242,8 @@ function loadContracts() {
       duration: contract.duration ?? 'indefinite',
       interestPercent: Number(contract.interestPercent ?? 30),
       receipts: Array.isArray(contract.receipts) ? contract.receipts : [],
+      lastContactedOn: contract.lastContactedOn,
+      followUpOn: contract.followUpOn,
     }))
   } catch {
     return []
@@ -292,6 +299,8 @@ function mapOperation(operation: OperationRow): Contract {
     status: operation.status,
     interestPercent: Number(operation.interest_percentage ?? 30),
     receipts: (operation.contract_receipts ?? []).map(normalizeReceipt),
+    lastContactedOn: operation.last_contacted_on,
+    followUpOn: operation.follow_up_on,
     statusEvents: operation.operation_status_events?.map(({ id, effective_date, status }) => ({ id, date: effective_date, status })),
     duration: operation.duration_indefinite ? 'indefinite' : String(operation.duration_months ?? 1) as ContractDuration,
   }
@@ -532,7 +541,7 @@ function getWhatsAppPhone(value: string) {
     return ''
   }
 
-  return digits.startsWith('55') ? digits : `55${digits}`
+  return `55${digits}`
 }
 
 function getDebtReminderUrl(contract: Contract) {
@@ -826,7 +835,7 @@ function App() {
       for (let offset = 0; !request.signal.aborted; offset += pageSize) {
         const { data, error } = await supabase
           .from('operations')
-          .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, clients(full_name, document_number, email, phone), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount), operation_status_events(id, effective_date, status)')
+          .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, last_contacted_on, follow_up_on, clients(full_name, document_number, email, phone), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount), operation_status_events(id, effective_date, status)')
           .eq('tenant_id', tenant.id)
           .order('created_at', { ascending: false })
           .order('id')
@@ -919,6 +928,34 @@ function App() {
     }
     if (usesServerPagination) setContractsRevision((current) => current + 1)
     setSystemMessage(message)
+  }
+
+  async function saveContactDates(id: string, dates: ContactDates) {
+    const contract = portfolioContracts.find((item) => item.id === id && item.status !== 'closed')
+    if (!contract) return 'Contrato indisponível para registrar contato.'
+    if (dates.lastContactedOn && dates.lastContactedOn > today) return 'O último contato precisa ser hoje ou antes.'
+    const update = (items: Contract[]) => items.map((item) => item.id === id ? { ...item, ...dates } : item)
+    if (!isSupabaseConfigured) {
+      persistContracts(update(contracts), '')
+      return
+    }
+
+    if (!supabase || !tenant || !contract.operationId) return 'A carteira ainda não está disponível.'
+    let request = supabase.from('operations')
+      .update({ last_contacted_on: dates.lastContactedOn, follow_up_on: dates.followUpOn })
+      .eq('id', contract.operationId)
+      .eq('tenant_id', tenant.id)
+      .neq('status', 'closed')
+    request = contract.lastContactedOn ? request.eq('last_contacted_on', contract.lastContactedOn) : request.is('last_contacted_on', null)
+    request = contract.followUpOn ? request.eq('follow_up_on', contract.followUpOn) : request.is('follow_up_on', null)
+    const { data, error } = await request.select('id').maybeSingle()
+    if (error) return 'Não foi possível salvar as datas de contato.'
+    if (!data) {
+      setContractsRevision((current) => current + 1)
+      return 'O contrato mudou. Selecione-o novamente para editar.'
+    }
+    setAnalyticsContracts(update)
+    setContracts(update)
   }
 
   function updateAuthForm(field: keyof AuthForm, value: string) {
@@ -1909,14 +1946,21 @@ function App() {
           {workspaceView.id === 'dashboard' ? (
             <FinancialDashboard
               today={today}
-              contracts={portfolioContracts.map((contract) => ({
-                id: contract.id,
-                client: contract.clientName,
-                status: contract.status,
-                duration: contract.duration,
-                ...getReceiptTerms(contract),
-                statusEvents: contract.statusEvents,
-              }))}
+              onSaveContact={saveContactDates}
+              contracts={portfolioContracts.map((contract) => {
+                const phone = getWhatsAppPhone(contract.phone)
+                return {
+                  id: contract.id,
+                  client: contract.clientName,
+                  status: contract.status,
+                  duration: contract.duration,
+                  ...getReceiptTerms(contract),
+                  statusEvents: contract.statusEvents,
+                  lastContactedOn: contract.lastContactedOn,
+                  followUpOn: contract.followUpOn,
+                  whatsappUrl: phone ? `https://wa.me/${phone}` : undefined,
+                }
+              })}
             />
           ) : null}
 

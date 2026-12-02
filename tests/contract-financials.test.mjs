@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contractFinancials, monthlyPaymentDates, planPaymentCorrection, upcomingContractInterest, validatePayment } from '../src/contractReceipts.ts'
 import { dashboardMetrics, dashboardRange, previousDashboardMonth, receivedInterestCalendar } from '../src/dashboardMetrics.ts'
+import { upcomingContractContacts } from '../src/contractContacts.ts'
 
 const base = { startDate: '2025-01-31', principalCents: 350000, ratePercent: 30, receipts: [] }
 const receipt = (id, date, principalCents, interestCents, kind = 'payment') => ({
@@ -11,6 +12,21 @@ const receipt = (id, date, principalCents, interestCents, kind = 'payment') => (
 test('retroactive installments use month ends and respect the fixed term', () => {
   assert.deepEqual(monthlyPaymentDates('2024-01-31', '2024-05-31', '2'), ['2024-02-29', '2024-03-31'])
   assert.deepEqual(monthlyPaymentDates(base.startDate, '2025-03-30', 'indefinite'), ['2025-02-28'])
+})
+
+test('contact agenda includes due today and scheduled returns, skips paid and closed agreements', () => {
+  const active = { ...base, duration: 'indefinite', status: 'active', startDate: '2025-01-02' }
+  const agenda = upcomingContractContacts([
+    { ...active, id: 'today', client: 'Hoje' },
+    { ...active, id: 'paid', client: 'Já recebeu', receipts: [receipt('dec', '2026-12-02', 0, 105000)] },
+    { ...active, id: 'overdue', client: 'Retorno atrasado', startDate: '2025-01-30', followUpOn: '2026-11-30' },
+    { ...active, id: 'edge', client: 'Último dia', startDate: '2025-01-08' },
+    { ...active, id: 'later', client: 'Fora da semana', startDate: '2025-01-09' },
+    { ...active, id: 'closed', client: 'Encerrado', status: 'closed', followUpOn: '2026-12-02' },
+  ], '2026-12-02')
+  assert.deepEqual(agenda.map(({ contract, dueDate, nextContact }) => [contract.id, dueDate, nextContact]), [
+    ['overdue', undefined, '2026-11-30'], ['today', '2026-12-02', '2026-12-02'], ['edge', '2026-12-08', '2026-12-08'],
+  ])
 })
 
 test('recorded interest is the only accumulated total and future amounts stay separate', () => {
