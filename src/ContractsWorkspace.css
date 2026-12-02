@@ -228,12 +228,6 @@
 
 .contract-financials .contract-total { color: var(--brand-500); }
 
-.contract-interest-received {
-  color: var(--ink-500);
-  font-size: 10px;
-  line-height: 1.2;
-}
-
 .contract-state {
   grid-area: status;
   display: flex;

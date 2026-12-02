@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { accruedContractInterest, contractFinancials, monthlyPaymentDates, planPaymentCorrection, validatePayment } from '../src/contractReceipts.ts'
+import { contractFinancials, monthlyPaymentDates, planPaymentCorrection, upcomingContractInterest, validatePayment } from '../src/contractReceipts.ts'
 import { dashboardMetrics, dashboardRange, interestCalendar } from '../src/dashboardMetrics.ts'
 
 const base = { startDate: '2025-01-31', principalCents: 350000, ratePercent: 30, receipts: [] }
@@ -13,36 +13,30 @@ test('retroactive installments use month ends and respect the fixed term', () =>
   assert.deepEqual(monthlyPaymentDates(base.startDate, '2025-03-30', 'indefinite'), ['2025-02-28'])
 })
 
-test('accrued interest counts all due cycles on an open contract independently of payments', () => {
+test('recorded interest is the only accumulated total and future amounts stay separate', () => {
   const paula = {
     startDate: '2026-04-30', principalCents: 45000, ratePercent: 30,
     receipts: [receipt('may', '2026-05-30', 0, 12000)],
   }
-  assert.deepEqual(accruedContractInterest(paula, 'indefinite', false, '2026-12-02'),
-    { accrued: 94500, received: 12000, unpaid: 82500, installments: [] })
-  assert.deepEqual(accruedContractInterest(paula, '3', false, '2026-12-02'),
-    { accrued: 40500, received: 12000, unpaid: 28500, installments: [] })
-  const schedule = accruedContractInterest(paula, 'indefinite', false, '2026-12-02', true)
-  assert.equal(schedule.accrued, 94500)
-  assert.deepEqual(schedule.installments.filter(({ upcoming }) => upcoming), [
-    { date: '2026-12-30', interest: 13500, upcoming: true },
-    { date: '2027-01-30', interest: 13500, upcoming: true },
-    { date: '2027-02-28', interest: 13500, upcoming: true },
+  assert.equal(contractFinancials(paula).interest, 12000)
+  assert.deepEqual(upcomingContractInterest(paula, 'indefinite', '2026-12-02'), [
+    { date: '2026-12-30', interest: 13500 },
+    { date: '2027-01-30', interest: 13500 },
+    { date: '2027-02-28', interest: 13500 },
   ])
-  assert.equal(accruedContractInterest(paula, '7', false, '2026-12-02', true).installments.length, 7)
+  assert.deepEqual(upcomingContractInterest(paula, '7', '2026-12-02'), [])
 })
 
-test('accrued interest lowers the balance after each abatement and stops on the settlement date', () => {
+test('upcoming interest accounts for capital reductions and early payments and stops after settlement', () => {
   const contract = {
     ...base, receipts: [
       receipt('partial', '2025-02-28', 100000, 2000),
-      receipt('settlement', '2025-04-30', 250000, 5000, 'settlement'),
+      receipt('early', '2025-03-15', 0, 10000),
     ],
   }
-  assert.deepEqual(accruedContractInterest(contract, 'indefinite', true, '2025-09-30'),
-    { accrued: 255000, received: 7000, unpaid: 0, installments: [] })
-  assert.deepEqual(accruedContractInterest({ ...base, receipts: [] }, 'indefinite', true, '2025-09-30'),
-    { accrued: undefined, received: 0, unpaid: 0, installments: [] })
+  assert.deepEqual(upcomingContractInterest(contract, 'indefinite', '2025-03-17')[0], { date: '2025-03-31', interest: 65000 })
+  const closed = { ...contract, receipts: [...contract.receipts, receipt('settlement', '2025-04-30', 250000, 5000, 'settlement')] }
+  assert.deepEqual(upcomingContractInterest(closed, 'indefinite', '2025-09-30'), [])
 })
 
 test('partial settlement, full settlement, and reversing principal reconcile cash and balance', () => {

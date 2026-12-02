@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { X } from 'lucide-react'
-import { accruedContractInterest, contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, planPaymentCorrection, remainingPrincipal, validatePayment } from './contractReceipts'
+import { contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, planPaymentCorrection, remainingPrincipal, sumReceipts, upcomingContractInterest, validatePayment } from './contractReceipts'
 import type { ContractPayment, ContractReceipt, ReceiptContract } from './contractReceipts'
 import './ContractReceipts.css'
 
@@ -19,15 +19,7 @@ type Props = {
 export function ContractReceiptsDialog({ client, status, today, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const attempt = useRef<ContractPayment>(null)
-  const closed = status === 'closed'
-  const retroactive = accruedContractInterest(contract, duration, closed, today, true)
-  const schedule = retroactive.installments.filter(({ interest, upcoming }) => interest > 0 && (!upcoming || status === 'active'))
-    .sort((a, b) => Number(b.upcoming) - Number(a.upcoming) || (a.upcoming ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)))
-  const interestByMonth = new Map<string, number>()
-  for (const { date, month, interestCents } of contract.receipts) {
-    if (date ? date > today : month > today.slice(0, 7)) continue
-    interestByMonth.set(month, (interestByMonth.get(month) ?? 0) + interestCents)
-  }
+  const schedule = status === 'active' ? upcomingContractInterest(contract, duration, today) : []
   const closing = contract.receipts.find(({ kind }) => kind === 'settlement')
   const lastDate = closing && (closing.date ?? (
     today.startsWith(closing.month)
@@ -155,28 +147,23 @@ export function ContractReceiptsDialog({ client, status, today, contract, durati
       <div aria-label="Dados e histórico do pagamento" className="receipt-dialog-content" role="region" tabIndex={0}>
         <dl className="receipt-balance">
           <div><dt>Saldo do principal</dt><dd>{formatReceiptCents(currentBalance)}</dd></div>
-          <div><dt>Juros recebidos</dt><dd>{formatReceiptCents(retroactive.received)}</dd></div>
-          <div><dt>Juros acumulados</dt><dd>{retroactive.accrued === undefined ? '—' : formatReceiptCents(retroactive.accrued)}</dd></div>
-          {!closed ? <div><dt>Juros em aberto</dt><dd>{formatReceiptCents(retroactive.unpaid)}</dd></div> : null}
+          <div><dt>Juros acumulados</dt><dd>{formatReceiptCents(sumReceipts(contract.receipts).interestCents)}</dd></div>
         </dl>
 
         {schedule.length > 0 ? (
           <details className="receipt-import" open>
-            <summary>Juros mês a mês</summary>
-            <div className="receipt-interest-scroll" role="region" aria-label="Calendário de juros por vencimento" tabIndex={0}>
-              <table className="receipt-interest-calendar">
-              <thead><tr><th scope="col">Vencimento</th><th scope="col">Juros</th><th scope="col">Recebido no mês</th></tr></thead>
+            <summary>Próximos vencimentos</summary>
+            <table className="receipt-interest-calendar">
+              <thead><tr><th scope="col">Vencimento</th><th scope="col">Juros previstos</th></tr></thead>
               <tbody>
-                {schedule.map(({ date, interest, upcoming }) => (
+                {schedule.map(({ date, interest }) => (
                   <tr key={date}>
                     <td><time dateTime={date}>{formatReceiptDay(date)}</time></td>
-                    <td>{formatReceiptCents(interest)}{upcoming ? <small>Previsto</small> : null}</td>
-                    <td>{upcoming ? '—' : formatReceiptCents(interestByMonth.get(date.slice(0, 7)) ?? 0)}</td>
+                    <td>{formatReceiptCents(interest)}</td>
                   </tr>
                 ))}
               </tbody>
-              </table>
-            </div>
+            </table>
           </details>
         ) : null}
 
