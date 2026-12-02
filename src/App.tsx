@@ -1896,6 +1896,8 @@ function App() {
           {workspaceView.id === 'dashboard' ? (
             <FinancialDashboard
               contracts={portfolioContracts.map((contract) => ({
+                id: contract.id,
+                client: contract.clientName,
                 status: contract.status,
                 duration: contract.duration,
                 ...getReceiptTerms(contract),

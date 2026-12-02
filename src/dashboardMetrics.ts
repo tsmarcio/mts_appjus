@@ -71,12 +71,15 @@ export function dashboardMetrics(
   period: DashboardPeriod,
   value: string,
   today: string,
+  throughCalendarYear = false,
 ) {
   const range = dashboardRange(period, value, today)
   const forecastStart = dayNumber(range.reference)
   const forecast30End = forecastStart + 29
   const forecastEnd = forecastStart + 364
-  const months = monthBuckets(forecastStart, forecastEnd)
+  const forecastMonthEnd = dashboardRange('month', range.reference.slice(0, 7), today).end
+  const yearEnd = dayNumber(range.reference.slice(0, 4) + '-12-31')
+  const months = monthBuckets(forecastStart, throughCalendarYear ? Math.max(forecastEnd, yearEnd) : forecastEnd)
   const statuses = {
     active: { count: 0, cents: 0 },
     paused: { count: 0, cents: 0 },
@@ -84,6 +87,7 @@ export function dashboardMetrics(
     closed: { count: 0, cents: 0 },
   }
   const receivedInPeriod: ContractReceipt[] = []
+  const receivedByMonth = new Map<string, number>()
   let accumulatedInterest = 0
   let outstandingPrincipal = 0
   let newContracts = 0
@@ -96,6 +100,7 @@ export function dashboardMetrics(
     const receipts = contract.receipts.filter((receipt) => paymentBy(receipt, range.reference, today))
     for (const receipt of receipts) {
       accumulatedInterest += receipt.interestCents
+      receivedByMonth.set(receipt.month, (receivedByMonth.get(receipt.month) ?? 0) + receipt.interestCents)
       if (receipt.date ? receipt.date >= range.start : period !== 'day' && receipt.month >= range.start.slice(0, 7)) {
         receivedInPeriod.push(receipt)
       }
@@ -144,7 +149,7 @@ export function dashboardMetrics(
       if (dueDay < bucket.start || dueDay > bucket.end) continue
       const expected = Math.max(0, financials.interest30 - (paidInterestByMonth.get(isoDate(bucket.start).slice(0, 7)) ?? 0))
       bucket.cents += expected
-      forecast += expected
+      if (dueDay <= forecastEnd) forecast += expected
       if (dueDay <= forecast30End) forecast30 += expected
     }
   }
@@ -153,5 +158,39 @@ export function dashboardMetrics(
     range, received: sumReceipts(receivedInPeriod), accumulatedInterest, outstandingPrincipal,
     newContracts, principalReleased, forecast, forecastThrough: isoDate(forecastEnd),
     forecast30, forecast30Through: isoDate(forecast30End), months, statuses, estimatedStatuses,
+    receivedByMonth,
+    forecastMonthEnd,
+    forecastMonth: months[0]?.cents ?? 0,
   }
+}
+
+export function interestCalendar(
+  { receivedByMonth, months }: ReturnType<typeof dashboardMetrics>,
+  year: string,
+  today: string,
+) {
+  const currentYear = today.slice(0, 4)
+  const periods = new Map<string, { received: number; expected: number }>()
+  if (year) {
+    for (let month = 1; month <= 12; month++) periods.set(`${year}-${String(month).padStart(2, '0')}`, { received: 0, expected: 0 })
+  } else {
+    for (const month of receivedByMonth.keys()) periods.set(month.slice(0, 4), { received: 0, expected: 0 })
+    periods.set(currentYear, { received: 0, expected: 0 })
+  }
+  for (const [month, interest] of receivedByMonth) {
+    const bucket = periods.get(year ? month : month.slice(0, 4))
+    if (bucket) bucket.received += interest
+  }
+  for (const { start, cents } of months) {
+    const date = isoDate(start)
+    if (!date.startsWith(currentYear)) continue
+    const bucket = periods.get(year ? date.slice(0, 7) : currentYear)
+    if (bucket) bucket.expected += cents
+  }
+  return [...periods].sort(([a], [b]) => a.localeCompare(b)).map(([key, amounts]) => ({
+    key,
+    label: year ? shortMonth.format(new Date(`${key}-01T00:00:00Z`)).replace('.', '') : key,
+    description: year ? fullMonth.format(new Date(`${key}-01T00:00:00Z`)) : key,
+    ...amounts,
+  }))
 }
