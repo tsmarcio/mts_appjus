@@ -71,9 +71,14 @@
 }
 
 .receipt-balance > div:last-child dd { color: var(--brand-500); }
+.receipt-interest-scroll {
+  max-height: min(28vh, 200px);
+  overflow: auto;
+  margin-top: 6px;
+}
+
 .receipt-interest-calendar {
   width: 100%;
-  margin-top: 6px;
   border-collapse: collapse;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

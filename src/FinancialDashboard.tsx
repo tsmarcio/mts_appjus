@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
 import { currentPeriodValue, dashboardMetrics, dashboardRange, interestCalendar } from './dashboardMetrics'
 import type { DashboardContract } from './dashboardMetrics'
-import { accruedContractInterest, formatReceiptCents as money, formatReceiptDay, paymentCalendar, remainingPrincipal } from './contractReceipts'
+import { accruedContractInterest, formatReceiptCents as money, formatReceiptDay, remainingPrincipal } from './contractReceipts'
 import './Dashboard.css'
 
 type Period = 'month' | 'year'
@@ -30,8 +30,7 @@ function PeriodInput({ selection, today, label, onChange }: {
   )
 }
 
-export function FinancialDashboard({ contracts }: { contracts: PortfolioContract[] }) {
-  const [today, setToday] = useState(() => paymentCalendar().dateKey)
+export function FinancialDashboard({ contracts, today }: { contracts: PortfolioContract[]; today: string }) {
   const [general, setGeneral] = useState<Selection | null>(null)
   const [entries, setEntries] = useState<Selection | null>(null)
   const [projectionMonth, setProjectionMonth] = useState<string | null>(null)
@@ -73,16 +72,6 @@ export function FinancialDashboard({ contracts }: { contracts: PortfolioContract
   const principal = selectedContract?.principal ?? open.reduce((sum, contract) => sum + contract.principal, 0)
   const selectedBucket = calendar.find(({ key }) => key === selectedPeriod)
   const maxCents = Math.max(...calendar.map(({ received, expected }) => received + expected), 1)
-
-  useEffect(() => {
-    const updateToday = () => setToday(paymentCalendar().dateKey)
-    const timer = window.setInterval(updateToday, 30_000)
-    window.addEventListener('focus', updateToday)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('focus', updateToday)
-    }
-  }, [])
 
   function changeGeneral(selection: Selection | null) {
     setGeneral(selection)

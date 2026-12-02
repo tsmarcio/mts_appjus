@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { X } from 'lucide-react'
-import { accruedContractInterest, contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, validatePayment } from './contractReceipts'
+import { accruedContractInterest, contractFinancials, formatReceiptCents, formatReceiptDay, formatReceiptMonth, monthlyPaymentDates, parseReceiptValue, planPaymentCorrection, remainingPrincipal, validatePayment } from './contractReceipts'
 import type { ContractPayment, ContractReceipt, ReceiptContract } from './contractReceipts'
 import './ContractReceipts.css'
 
 type Props = {
   client: string
   status: 'active' | 'paused' | 'overdue' | 'closed'
+  today: string
   contract: ReceiptContract
   duration: string
   onRegisterHistory?: (start: string, through: string) => Promise<string | undefined>
@@ -15,13 +16,13 @@ type Props = {
   onClose: () => void
 }
 
-export function ContractReceiptsDialog({ client, status, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
+export function ContractReceiptsDialog({ client, status, today, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const attempt = useRef<ContractPayment>(null)
-  const today = paymentCalendar().dateKey
   const closed = status === 'closed'
   const retroactive = accruedContractInterest(contract, duration, closed, today, true)
   const schedule = retroactive.installments.filter(({ interest, upcoming }) => interest > 0 && (!upcoming || status === 'active'))
+    .sort((a, b) => Number(b.upcoming) - Number(a.upcoming) || (a.upcoming ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)))
   const interestByMonth = new Map<string, number>()
   for (const { date, month, interestCents } of contract.receipts) {
     if (date ? date > today : month > today.slice(0, 7)) continue
@@ -160,12 +161,13 @@ export function ContractReceiptsDialog({ client, status, contract, duration, onR
         </dl>
 
         {schedule.length > 0 ? (
-          <details className="receipt-import">
-            <summary>Ver juros mês a mês</summary>
-            <table className="receipt-interest-calendar">
+          <details className="receipt-import" open>
+            <summary>Juros mês a mês</summary>
+            <div className="receipt-interest-scroll" role="region" aria-label="Calendário de juros por vencimento" tabIndex={0}>
+              <table className="receipt-interest-calendar">
               <thead><tr><th scope="col">Vencimento</th><th scope="col">Juros</th><th scope="col">Recebido no mês</th></tr></thead>
               <tbody>
-                {[...schedule].reverse().map(({ date, interest, upcoming }) => (
+                {schedule.map(({ date, interest, upcoming }) => (
                   <tr key={date}>
                     <td><time dateTime={date}>{formatReceiptDay(date)}</time></td>
                     <td>{formatReceiptCents(interest)}{upcoming ? <small>Previsto</small> : null}</td>
@@ -173,7 +175,8 @@ export function ContractReceiptsDialog({ client, status, contract, duration, onR
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           </details>
         ) : null}
 
@@ -262,7 +265,7 @@ export function ContractReceiptsDialog({ client, status, contract, duration, onR
         {contract.receipts.length ? (
           <section aria-labelledby="receipt-history-title" className="receipt-history">
             <div className="receipt-history-heading">
-              <h3 id="receipt-history-title">Histórico</h3>
+              <h3 id="receipt-history-title">Pagamentos registrados</h3>
               <select aria-label="Período do histórico" value={period} onChange={(event) => setPeriod(event.target.value)}>
                 <option value="">Todo o período</option>
                 <optgroup label="Ano">{years.map((year) => <option key={year} value={year}>{year}</option>)}</optgroup>

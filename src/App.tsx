@@ -585,9 +585,9 @@ function App() {
   const editRequest = useRef<AbortController | null>(null)
   const newAgreementDraft = useRef<{ form: ContractForm; errors: FormErrors } | null>(null)
   const [initialSettlement, setInitialSettlement] = useState<{ date: string; interest: string } | null>(null)
-  const today = paymentCalendar().dateKey
+  const [today, setToday] = useState(() => paymentCalendar().dateKey)
   const agreementFinancials = contractFinancials(getReceiptTerms({ ...form, receipts: editingContract?.receipts ?? [] }))
-  const [includeReceivedInterest, setIncludeReceivedInterest] = useState(true)
+  const [includeReceivedInterest, setIncludeReceivedInterest] = useState(false)
   const [receivedInterestCutoff, setReceivedInterestCutoff] = useState('')
   const clientDialog = useRef<HTMLDialogElement>(null)
   const clientDetailsRequest = useRef<AbortController | null>(null)
@@ -604,10 +604,13 @@ function App() {
   const ownsSelectedBase = !isSupabaseConfigured || Boolean(tenant && tenant.ownerId === session?.user.id)
   const lastHistoryDay = initialSettlement?.date && initialSettlement.date < today ? initialSettlement.date : today
   const historyThrough = receivedInterestCutoff && receivedInterestCutoff < lastHistoryDay ? receivedInterestCutoff : lastHistoryDay
-  const showInterestHistory = !editingContract && ownsSelectedBase && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
-  const historyDates = showInterestHistory ? monthlyPaymentDates(form.date, historyThrough, form.duration) : []
+  const showInterestHistory = !editingContract && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
+  const generatedDates = showInterestHistory ? monthlyPaymentDates(form.date, lastHistoryDay, form.duration) : []
+  const historyDates = ownsSelectedBase && includeReceivedInterest
+    ? generatedDates.filter((due) => due <= historyThrough)
+    : []
   const historyTotal = historyDates.length * agreementFinancials.interest30
-  const recordHistory = includeReceivedInterest && historyDates.length > 0
+  const recordHistory = historyDates.length > 0
   const settledInterest = initialSettlement ? parseReceiptValue(initialSettlement.interest) : 0
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured)
   const [query, setQuery] = useState('')
@@ -632,6 +635,16 @@ function App() {
   const submittingAgreement = useRef(false)
   const [savingAgreement, setSavingAgreement] = useState(false)
   const loadingEdit = Boolean(editingContract && isSupabaseConfigured && !editingVersion)
+
+  useEffect(() => {
+    const refreshDate = () => setToday(paymentCalendar().dateKey)
+    const timer = window.setInterval(refreshDate, 30_000)
+    window.addEventListener('focus', refreshDate)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshDate)
+    }
+  }, [])
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -1503,7 +1516,7 @@ function App() {
     setQuery('')
     setForm(emptyForm)
     setInitialSettlement(null)
-    setIncludeReceivedInterest(true)
+    setIncludeReceivedInterest(false)
     setReceivedInterestCutoff('')
     setFormErrors({})
   }
@@ -1895,6 +1908,7 @@ function App() {
 
           {workspaceView.id === 'dashboard' ? (
             <FinancialDashboard
+              today={today}
               contracts={portfolioContracts.map((contract) => ({
                 id: contract.id,
                 client: contract.clientName,
@@ -2280,30 +2294,34 @@ function App() {
                   {showInterestHistory ? (
                     <fieldset className="agreement-history">
                       <legend>Juros retroativos</legend>
-                      <FormField id="interest-received-through" label="Recebimentos até" example="O sistema usa os vencimentos mensais até esta data.">
-                        <input
-                          id="interest-received-through"
-                          disabled={savingAgreement}
-                          max={lastHistoryDay}
-                          min={form.date}
-                          onChange={(event) => setReceivedInterestCutoff(event.target.value)}
-                          type="date"
-                          value={historyThrough}
-                        />
-                      </FormField>
                       <div className="agreement-history-summary" aria-live="polite">
-                        <strong>{formatReceiptCents(historyTotal)}</strong>
-                        <span>{historyDates.length} {historyDates.length === 1 ? 'vencimento' : 'vencimentos'} desde {formatReceiptDay(form.date)}</span>
+                        <strong>{formatReceiptCents(generatedDates.length * agreementFinancials.interest30)}</strong>
+                        <span>Gerados até {formatReceiptDay(lastHistoryDay)} · {generatedDates.length} {generatedDates.length === 1 ? 'vencimento' : 'vencimentos'}</span>
                       </div>
+                      {ownsSelectedBase ? (
                       <label className="agreement-settlement-check">
                         <input
-                          checked={recordHistory}
-                          disabled={savingAgreement || historyDates.length === 0}
+                          checked={includeReceivedInterest}
+                          disabled={savingAgreement || generatedDates.length === 0}
                           onChange={(event) => setIncludeReceivedInterest(event.target.checked)}
                           type="checkbox"
                         />
-                        Já recebi os juros do período
+                        Registrar juros que já recebi
                       </label>
+                      ) : null}
+                      {ownsSelectedBase && includeReceivedInterest ? (
+                        <FormField id="interest-received-through" label="Recebimentos até" example="O sistema registra os juros dos vencimentos até esta data.">
+                          <input
+                            id="interest-received-through"
+                            disabled={savingAgreement}
+                            max={lastHistoryDay}
+                            min={form.date}
+                            onChange={(event) => setReceivedInterestCutoff(event.target.value)}
+                            type="date"
+                            value={historyThrough}
+                          />
+                        </FormField>
+                      ) : null}
                     </fieldset>
                   ) : null}
                   <dl className="agreement-interest" aria-live="polite">
@@ -2445,6 +2463,7 @@ function App() {
           <ContractReceiptsDialog
             client={receiptsContract.clientName}
             status={receiptsContract.status}
+            today={today}
             contract={getReceiptTerms(receiptsContract)}
             duration={receiptsContract.duration}
             onRegisterHistory={allowExistingHistory ? registerExistingHistory : undefined}
