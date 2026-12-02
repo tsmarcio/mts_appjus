@@ -147,7 +147,6 @@ export function FinancialDashboard({ contracts, today }: { contracts: PortfolioC
           <div className="finance-icon"><Wallet size={20} aria-hidden="true" /></div>
           <h2>Juros acumulados</h2>
           <strong>{money(current.accumulatedInterest)}</strong>
-          <span>Juros recebidos desde o início até hoje, {formatReceiptDay(today)}.</span>
         </article>
       </div>
 

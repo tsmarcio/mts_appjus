@@ -2054,7 +2054,7 @@ function App() {
                             <strong className="contract-money contract-principal" data-label="Valor do contrato">{contract.value}</strong>
                             <strong className="contract-money contract-balance" data-label="Saldo do principal">{formatReceiptCents(amounts.balance)}</strong>
                             <strong className="contract-money" data-label="Juros mensais" title="Taxa do contrato aplicada ao saldo atual do principal">{formatReceiptCents(amounts.interest30)}</strong>
-                            <strong className="contract-money" data-label="Juros acumulados" title="Total de juros recebidos desde a data inicial">{formatReceiptCents(amounts.interest)}</strong>
+                            <strong className="contract-money" data-label="Juros acumulados">{formatReceiptCents(amounts.interest)}</strong>
                             <strong className="contract-money" data-label="Valor integral pago" title="Valor do principal após a quitação">{formatReceiptCents(amounts.paidPrincipal)}</strong>
                             <strong className="contract-money contract-total" data-label="Total recebido" title="Principal e juros efetivamente recebidos, incluindo pagamentos parciais">{formatReceiptCents(amounts.total)}</strong>
                           </div>
