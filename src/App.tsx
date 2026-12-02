@@ -4,6 +4,7 @@ import {
   CircleDollarSign,
   MessageCircle,
   Copy,
+  Pencil,
   Phone,
   Plus,
   Printer,
@@ -66,7 +67,7 @@ type AuthForm = {
   organizationName: string
 }
 
-type ContractForm = Omit<Contract, 'id' | 'address' | 'status' | 'receipts'> & { address: string; status: OpenContractStatus }
+type ContractForm = Pick<Contract, 'clientName' | 'documentNumber' | 'email' | 'phone' | 'value' | 'date' | 'status' | 'duration' | 'interestPercent'> & { address: string }
 
 type FormErrors = Partial<Record<keyof ContractForm, string>>
 
@@ -80,6 +81,7 @@ type OperationRow = {
   duration_indefinite: boolean | null
   due_date: string | null
   client_id: string
+  updated_at?: string
   contract_receipts?: ReceiptRow[] | null
   operation_status_events?: { id: number; effective_date: string; status: ContractStatus }[] | null
   clients:
@@ -88,12 +90,14 @@ type OperationRow = {
         document_number: string | null
         email: string | null
         phone: string | null
+        address?: string | null
       }
     | {
         full_name: string
         document_number: string | null
         email: string | null
         phone: string | null
+        address?: string | null
       }[]
     | null
 }
@@ -282,6 +286,7 @@ function mapOperation(operation: OperationRow): Contract {
     documentNumber: client?.document_number ?? '',
     email: client?.email ?? '',
     phone: client?.phone ?? '',
+    address: client?.address ?? undefined,
     value: formatCurrencyAmount(Number(operation.principal_amount)),
     date: operation.due_date ?? '',
     status: operation.status,
@@ -298,6 +303,30 @@ function getReceiptTerms(contract: Pick<Contract, 'value' | 'interestPercent' | 
     principalCents: Math.round(parseCurrencyValue(contract.value) * 100),
     ratePercent: contract.interestPercent,
     receipts: contract.receipts,
+  }
+}
+
+function clientFields(contract: Contract) {
+  return {
+    full_name: contract.clientName,
+    document_number: contract.documentNumber,
+    document_digits: onlyDigits(contract.documentNumber),
+    email_domain: getEmailDomain(contract.email),
+    email: contract.email,
+    phone_digits: onlyDigits(contract.phone),
+    phone: contract.phone,
+    address: contract.address,
+  }
+}
+
+function agreementFields(contract: Contract) {
+  return {
+    principal_amount: parseCurrencyValue(contract.value),
+    status: contract.status,
+    interest_percentage: contract.interestPercent,
+    duration_indefinite: contract.duration === 'indefinite',
+    duration_months: contract.duration === 'indefinite' ? null : Number(contract.duration),
+    due_date: contract.date,
   }
 }
 
@@ -550,9 +579,14 @@ function App() {
   const [analyticsReady, setAnalyticsReady] = useState(false)
   const portfolioContracts = isSupabaseConfigured ? analyticsContracts : contracts
   const [form, setForm] = useState<ContractForm>(emptyForm)
+  const [editingContract, setEditingContract] = useState<Contract | null>(null)
+  const [editingVersion, setEditingVersion] = useState<string | null>(null)
+  const [editMessage, setEditMessage] = useState('')
+  const editRequest = useRef<AbortController | null>(null)
+  const newAgreementDraft = useRef<{ form: ContractForm; errors: FormErrors } | null>(null)
   const [initialSettlement, setInitialSettlement] = useState<{ date: string; interest: string } | null>(null)
   const today = paymentCalendar().dateKey
-  const agreementFinancials = contractFinancials(getReceiptTerms({ ...form, receipts: [] }))
+  const agreementFinancials = contractFinancials(getReceiptTerms({ ...form, receipts: editingContract?.receipts ?? [] }))
   const [includeReceivedInterest, setIncludeReceivedInterest] = useState(true)
   const [receivedInterestCutoff, setReceivedInterestCutoff] = useState('')
   const clientDialog = useRef<HTMLDialogElement>(null)
@@ -570,7 +604,7 @@ function App() {
   const ownsSelectedBase = !isSupabaseConfigured || Boolean(tenant && tenant.ownerId === session?.user.id)
   const lastHistoryDay = initialSettlement?.date && initialSettlement.date < today ? initialSettlement.date : today
   const historyThrough = receivedInterestCutoff && receivedInterestCutoff < lastHistoryDay ? receivedInterestCutoff : lastHistoryDay
-  const showInterestHistory = ownsSelectedBase && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
+  const showInterestHistory = !editingContract && ownsSelectedBase && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
   const historyDates = showInterestHistory ? monthlyPaymentDates(form.date, historyThrough, form.duration) : []
   const historyTotal = historyDates.length * agreementFinancials.interest30
   const recordHistory = includeReceivedInterest && historyDates.length > 0
@@ -597,6 +631,7 @@ function App() {
   const agreementAttempt = useRef<{ key: string; id: string } | null>(null)
   const submittingAgreement = useRef(false)
   const [savingAgreement, setSavingAgreement] = useState(false)
+  const loadingEdit = Boolean(editingContract && isSupabaseConfigured && !editingVersion)
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -988,6 +1023,7 @@ function App() {
   }
 
   async function handleSignOut() {
+    closeContractEdit()
     if (supabase) {
       await supabase.auth.signOut()
     }
@@ -1017,7 +1053,7 @@ function App() {
   function validateField(field: keyof ContractForm, value: string) {
     const trimmed = value.trim()
 
-    if (field === 'clientName' && !isValidPersonName(trimmed)) {
+    if (field === 'clientName' && trimmed !== editingContract?.clientName.trim() && !isValidPersonName(trimmed)) {
       return 'Nao validado: informe nome completo ou razao social valida.'
     }
 
@@ -1069,6 +1105,14 @@ function App() {
       const emailError = validateField('email', nextContract.email)
       if (emailError) {
         nextErrors.email = emailError
+      }
+    }
+
+    if (editingContract) {
+      for (const field of ['documentNumber', 'phone'] as const) {
+        if (nextContract[field] === editingContract[field]) continue
+        const error = validateField(field, nextContract[field])
+        if (error) nextErrors[field] = error
       }
     }
 
@@ -1231,6 +1275,95 @@ function App() {
     setAddressMessage(error ? 'Não foi possível carregar o endereço.' : '')
   }
 
+  function closeContractEdit() {
+    editRequest.current?.abort()
+    setEditingContract(null)
+    setEditingVersion(null)
+    setEditMessage('')
+    const draft = newAgreementDraft.current
+    if (draft) {
+      setForm(draft.form)
+      setFormErrors(draft.errors)
+      newAgreementDraft.current = null
+    }
+  }
+
+  async function openContractEdit(contract: Contract) {
+    if (submittingAgreement.current || clearingBase || deletingContractId) return
+    if (!newAgreementDraft.current) newAgreementDraft.current = { form, errors: formErrors }
+    editRequest.current?.abort()
+    setEditingVersion(null)
+    setEditMessage('')
+    setFormErrors({})
+    function fill(current: Contract) {
+      const { clientName, documentNumber, email, phone, value, date, status, duration, interestPercent } = current
+      setEditingContract(current)
+      setForm({ clientName, documentNumber, email, phone, value, date, status, duration, interestPercent, address: current.address ?? '' })
+    }
+    fill(contract)
+    requestAnimationFrame(() => intakeHeading.current?.focus())
+    if (!supabase || !tenant || !contract.operationId) return
+
+    const request = new AbortController()
+    editRequest.current = request
+    const { data, error } = await supabase.from('operations')
+      .select('id, code, updated_at, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, clients(full_name, document_number, email, phone, address), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount)')
+      .eq('tenant_id', tenant.id)
+      .eq('id', contract.operationId)
+      .abortSignal(request.signal)
+      .maybeSingle()
+    if (request.signal.aborted) return
+    if (error || !data?.updated_at) {
+      setEditMessage('Não foi possível abrir o contrato. Cancele e tente novamente.')
+      return
+    }
+    fill(mapOperation(data as OperationRow))
+    setEditingVersion(data.updated_at)
+  }
+
+  async function saveContractEdit(original: Contract, next: Contract) {
+    const edited = { ...original, ...next, receipts: original.receipts, id: original.id }
+    if (!isSupabaseConfigured) {
+      const terms = getReceiptTerms(edited)
+      const previous = getReceiptTerms(original)
+      const principalPaid = sumReceipts(original.receipts).principalCents
+      if (terms.principalCents !== previous.principalCents &&
+          (original.status === 'closed' || (principalPaid > 0 && terms.principalCents <= principalPaid))) {
+        setEditMessage('O novo valor conflita com abatimentos ou quitação. Corrija os pagamentos na carteira antes de alterar o valor.')
+        return
+      }
+      if (edited.date !== original.date && original.receipts.some(({ date, month }) => date ? date < edited.date : month < edited.date.slice(0, 7))) {
+        setEditMessage('A data inicial deve ser igual ou anterior ao primeiro pagamento registrado.')
+        return
+      }
+    } else {
+      if (!supabase || !tenant || !original.operationId || !editingVersion) return
+      submittingAgreement.current = true
+      setSavingAgreement(true)
+      try {
+        const { data, error } = await supabase.rpc('update_agreement', {
+          p_tenant_id: tenant.id,
+          p_operation_id: original.operationId,
+          p_updated_at: editingVersion,
+          p_client: clientFields(edited),
+          p_agreement: agreementFields(edited),
+        })
+        if (error || !data) {
+          setEditMessage(error?.code === 'P0001' ? error.message : 'Não foi possível salvar a edição. Tente novamente.')
+          return
+        }
+      } catch {
+        setEditMessage('Não foi possível confirmar a edição. Reabra o contrato para verificar.')
+        return
+      } finally {
+        submittingAgreement.current = false
+        setSavingAgreement(false)
+      }
+    }
+    persistContracts(contracts.map((contract) => contract.id === original.id ? edited : contract), 'Contrato atualizado.')
+    closeContractEdit()
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submittingAgreement.current) return
@@ -1251,7 +1384,15 @@ function App() {
 
     const nextErrors = validateForm(nextContract)
     if (Object.keys(nextErrors).length > 0) {
-      setSystemMessage('Cadastro bloqueado: corrija os campos nao validados.')
+      const message = 'Confira os campos destacados antes de salvar.'
+      if (editingContract) setEditMessage(message)
+      else setSystemMessage(message)
+      return
+    }
+
+    if (editingContract) {
+      setEditMessage('')
+      await saveContractEdit(editingContract, nextContract)
       return
     }
 
@@ -1278,24 +1419,8 @@ function App() {
         return
       }
 
-      const client = {
-        full_name: nextContract.clientName,
-        document_number: nextContract.documentNumber,
-        document_digits: onlyDigits(nextContract.documentNumber),
-        email_domain: getEmailDomain(nextContract.email),
-        email: nextContract.email,
-        phone_digits: onlyDigits(nextContract.phone),
-        phone: nextContract.phone,
-        address: nextContract.address,
-      }
-      const agreement = {
-        principal_amount: parseCurrencyValue(nextContract.value),
-        status: nextContract.status,
-        interest_percentage: nextContract.interestPercent,
-        duration_indefinite: nextContract.duration === 'indefinite',
-        duration_months: nextContract.duration === 'indefinite' ? null : Number(nextContract.duration),
-        due_date: nextContract.date,
-      }
+      const client = clientFields(nextContract)
+      const agreement = agreementFields(nextContract)
       const key = JSON.stringify([tenant.id, client, agreement, initialSettlement?.date, paidInterest, recordHistory ? historyThrough : null])
       const attempt = agreementAttempt.current?.key === key
         ? agreementAttempt.current
@@ -1574,6 +1699,7 @@ function App() {
         persistContracts(complete ? [] : contracts.filter(({ status }) => status === 'closed'), success)
       }
 
+      closeContractEdit()
       setContractTab('all')
       setDateFilterMode('all')
       setDateFilterValue('')
@@ -1749,7 +1875,7 @@ function App() {
 
           <header className="topbar">
             <h1 id="workspace-title" ref={workspaceHeading} tabIndex={-1}>{workspaceView.label}</h1>
-            {workspaceView.id === 'contratos' ? (
+            {workspaceView.id === 'contratos' && !editingContract ? (
               <button className="ghost-button new-contract-shortcut" onClick={() => intakeHeading.current?.focus()} type="button">
                 <Plus size={16} aria-hidden="true" />
                 Novo acordo
@@ -1787,11 +1913,11 @@ function App() {
                   </div>
                   {ownsSelectedBase ? (
                     <div className="base-clear-actions" role="group" aria-label="Apagar base">
-                      <button className="ghost-button base-clear-all" disabled={clearingBase || Boolean(deletingContractId)} onClick={() => void clearContracts('all')} type="button">
-                        <Trash2 size={15} aria-hidden="true" />
+                      <button className="ghost-button base-clear-all" disabled={clearingBase || Boolean(deletingContractId) || savingAgreement} onClick={() => void clearContracts('all')} type="button">
+                        <Trash2 size={12} aria-hidden="true" />
                         Apagar base completa
                       </button>
-                      <button className="ghost-button" disabled={clearingBase || Boolean(deletingContractId)} onClick={() => void clearContracts('open')} type="button">
+                      <button className="ghost-button" disabled={clearingBase || Boolean(deletingContractId) || savingAgreement} onClick={() => void clearContracts('open')} type="button">
                         Apagar base em aberto
                       </button>
                     </div>
@@ -1929,6 +2055,16 @@ function App() {
                             >
                               <Wallet size={14} aria-hidden="true" />
                             </button>
+                            <button
+                              className="icon-button contract-edit-button"
+                              disabled={savingAgreement || clearingBase || Boolean(deletingContractId) || Boolean(editingContract)}
+                              onClick={() => void openContractEdit(contract)}
+                              type="button"
+                              title="Editar contrato"
+                              aria-label={`Editar contrato de ${contract.clientName} (${contract.id})`}
+                            >
+                              <Pencil size={14} aria-hidden="true" />
+                            </button>
                             {reminderUrl ? (
                               <a
                                 className="icon-button whatsapp-button"
@@ -1993,9 +2129,11 @@ function App() {
               </article>
 
               <article className="panel intake-panel" aria-labelledby="new-contract-heading">
-                <h2 id="new-contract-heading" ref={intakeHeading} tabIndex={-1}>Novo acordo</h2>
+                <h2 id="new-contract-heading" ref={intakeHeading} tabIndex={-1}>{editingContract ? `Editar contrato ${editingContract.id}` : 'Novo acordo'}</h2>
                 <form className="intake-form" onSubmit={handleSubmit}>
-                  <fieldset>
+                  {editMessage ? <p className="contract-edit-message" role="alert">{editMessage}</p> : null}
+                  {loadingEdit && !editMessage ? <p className="contract-edit-message" role="status">Carregando contrato…</p> : null}
+                  <fieldset disabled={loadingEdit || Boolean(editingContract && savingAgreement)}>
                     <legend>Cliente</legend>
                     <FormField id="client-name" label="Nome do cliente" example="Exemplo: Maria da Silva ou Silva Comércio Ltda." error={formErrors.clientName} wide>
                       <input
@@ -2016,7 +2154,7 @@ function App() {
                         className={formErrors.documentNumber ? 'field-invalid' : undefined}
                         id="client-document"
                         inputMode="numeric"
-                        onBlur={(event) => void lookupDocument(event.target.value)}
+                        onBlur={(event) => editingContract ? validateAndMarkField('documentNumber') : void lookupDocument(event.target.value)}
                         onChange={(event) => updateForm('documentNumber', event.target.value)}
                         value={form.documentNumber}
                       />
@@ -2028,7 +2166,7 @@ function App() {
                         className={formErrors.phone ? 'field-invalid' : undefined}
                         id="client-phone"
                         inputMode="tel"
-                        onBlur={(event) => void lookupPhone(event.target.value)}
+                        onBlur={(event) => editingContract ? validateAndMarkField('phone') : void lookupPhone(event.target.value)}
                         onChange={(event) => updateForm('phone', event.target.value)}
                         value={form.phone}
                       />
@@ -2061,7 +2199,7 @@ function App() {
                     </FormField>
                   </fieldset>
 
-                  <fieldset>
+                  <fieldset disabled={loadingEdit || Boolean(editingContract && savingAgreement)}>
                     <legend>Dados do contrato</legend>
                     <FormField id="contract-value" label="Valor do contrato" example="Exemplo: R$ 1.250,00." error={formErrors.value}>
                       <input
@@ -2082,6 +2220,7 @@ function App() {
                         onChange={(event) => updateForm('interestPercent', event.target.value)}
                         value={form.interestPercent}
                       >
+                        {!interestPercentageOptions.includes(form.interestPercent) ? <option value={form.interestPercent}>{form.interestPercent}%</option> : null}
                         {interestPercentageOptions.map((percentage) => (
                           <option key={percentage} value={percentage}>
                             {percentage === 0 ? 'Sem porcentagem' : `${percentage}%`}
@@ -2118,12 +2257,14 @@ function App() {
                     <FormField id="contract-status" label="Status" wide>
                       <select
                         id="contract-status"
+                        disabled={editingContract?.status === 'closed'}
                         onChange={(event) => updateForm('status', event.target.value)}
                         value={form.status}
                       >
                         <option value="active">Ativo</option>
                         <option value="paused">Pausado</option>
                         <option value="overdue">Inadimplente</option>
+                        {editingContract?.status === 'closed' ? <option value="closed">Encerrado</option> : null}
                       </select>
                     </FormField>
                   </fieldset>
@@ -2158,9 +2299,10 @@ function App() {
                     </fieldset>
                   ) : null}
                   <dl className="agreement-interest" aria-live="polite">
-                    <div><dt>Juros 30D</dt><dd>{formatReceiptCents(initialSettlement ? 0 : agreementFinancials.interest30)}</dd></div>
-                    <div><dt>Juros acumulados</dt><dd>{formatReceiptCents((recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
+                    <div><dt>Juros 30D</dt><dd>{formatReceiptCents((editingContract ? editingContract.status === 'closed' : Boolean(initialSettlement)) ? 0 : agreementFinancials.interest30)}</dd></div>
+                    <div><dt>Juros acumulados</dt><dd>{formatReceiptCents(editingContract ? agreementFinancials.interest : (recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
                   </dl>
+                  {!editingContract ? <>
                   <label className="agreement-settlement-check">
                     <input
                       checked={Boolean(initialSettlement)}
@@ -2196,10 +2338,12 @@ function App() {
                       </FormField>
                     </div>
                   ) : null}
-                  <button className="primary-button full" disabled={savingAgreement} type="submit">
+                  </> : null}
+                  <button className="primary-button full" disabled={savingAgreement || loadingEdit} type="submit">
                     <ShieldCheck size={18} aria-hidden="true" />
-                    {savingAgreement ? 'Salvando…' : recordHistory ? 'Salvar com juros recebidos' : 'Salvar contrato'}
+                    {savingAgreement ? 'Salvando…' : editingContract ? 'Salvar alterações' : recordHistory ? 'Salvar com juros recebidos' : 'Salvar contrato'}
                   </button>
+                  {editingContract ? <button className="ghost-button contract-edit-cancel" disabled={savingAgreement} onClick={closeContractEdit} type="button">Cancelar edição</button> : null}
                 </form>
               </article>
             </section>

@@ -28,6 +28,7 @@ declare
   partial uuid := gen_random_uuid();
   settlement uuid := gen_random_uuid();
   result jsonb;
+  version timestamptz;
   terms jsonb := '{"principal_amount":1000,"status":"active","interest_percentage":30,"duration_indefinite":true,"due_date":"2025-01-01"}';
 begin
   result := public.create_agreement(tenant, target, '{"full_name":"Regression target"}', terms);
@@ -40,6 +41,12 @@ begin
   assert result->>'status' = 'closed', 'Settlement failed';
   result := public.list_contract_page(tenant, 1, 'closed', 'month', '2025-03', '');
   assert (result->>'closed_paid_cents')::numeric = 77500 and jsonb_array_length(result->'rows') = 1, 'Filtered closed amounts failed';
+  select updated_at into version from public.operations where id = target;
+  begin
+    perform public.update_agreement(tenant, target, version, '{"full_name":"Regression target"}', terms || '{"principal_amount":1100,"status":"closed"}');
+    raise exception 'Expected closed balance guard' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
 
   result := public.correct_contract_payment(target, settlement, '2025-03-01', 0, 0, gen_random_uuid());
   assert result->>'status' = 'active' and jsonb_array_length(result->'receipts') = 1, 'Reversal failed';
@@ -57,7 +64,33 @@ begin
   result := public.list_contract_page(tenant, 1, 'active', 'month', '2025-01', 'regression target');
   assert (result->>'total')::int = 1 and (result->'rows'->0->>'id')::uuid = target, 'Search and date filter failed';
   assert (public.list_contract_page(tenant, 1, 'all', 'all', '', 'outside page')->>'total')::int = 0, 'Tenant filter failed';
+  select updated_at into version from public.operations where id = target;
+  perform public.update_agreement(tenant, target, version, '{"full_name":"Regression edited","address":"Rua Exemplo, 10"}',
+    terms || '{"principal_amount":1100,"interest_percentage":40}');
+  assert exists (select 1 from public.operations o join public.clients c on c.id = o.client_id
+    where o.id = target and o.principal_amount = 1100 and o.interest_percentage = 40 and c.full_name = 'Regression edited'
+      and c.address = 'Rua Exemplo, 10'), 'Agreement edit did not update both records';
+  assert exists (select 1 from public.contract_receipts where id = partial and principal_amount = 250 and interest_amount = 50),
+    'Agreement edit changed a receipt';
+  begin
+    perform public.update_agreement(tenant, target, version, '{"full_name":"Regression stale"}', terms);
+    raise exception 'Expected stale edit guard' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
+  select updated_at into version from public.operations where id = target;
+  begin
+    perform public.update_agreement(tenant, target, version, '{"full_name":"Balance conflict"}', terms || '{"principal_amount":200}');
+    raise exception 'Expected amount guard' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
+  assert exists (select 1 from public.operations o join public.clients c on c.id = o.client_id where o.id = target
+    and c.full_name = 'Regression edited'), 'Rejected edit changed the client';
   perform set_config('request.jwt.claim.sub', gen_random_uuid()::text, true);
+  begin
+    perform public.update_agreement(tenant, target, version, '{"full_name":"Unauthorized edit"}', terms);
+    raise exception 'Expected tenant guard' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
   assert (public.list_contract_page(tenant, 1, 'all', 'all', '', '')->>'total')::int = 0, 'Unauthorized page read';
   assert not exists (select 1 from public.operation_status_events where operation_id = target), 'Unauthorized status history read';
 end $$;

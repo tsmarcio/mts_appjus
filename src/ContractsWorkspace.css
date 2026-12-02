@@ -44,7 +44,10 @@
 
 .base-clear-actions button {
   width: auto;
-  min-height: 34px;
+  min-height: 29px;
+  padding: 3px 7px;
+  font-size: 11px;
+  gap: 4px;
 }
 
 .base-clear-actions .base-clear-all {
@@ -243,6 +246,7 @@
 .contracts-split .row-actions {
   grid-area: actions;
   display: flex;
+  flex-wrap: wrap;
   width: auto;
   padding-top: 0;
   border: 0;
@@ -251,6 +255,15 @@
 .contracts-split button.contract-payment-button {
   color: var(--brand-500);
 }
+
+.contracts-split button.contract-edit-button { color: #accdff; }
+
+.contract-edit-message {
+  color: var(--ink-700);
+  font-size: 12px;
+}
+
+.intake-form .contract-edit-cancel { justify-self: center; }
 
 .contracts-split .contract-row .status-badge::before,
 .contracts-split .row-actions::before {
