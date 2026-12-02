@@ -64,3 +64,19 @@ test('month and day filters preserve cash dates and exclude undated historical r
   assert.equal(monthly.range.reference, '2025-02-28')
   assert.deepEqual(dashboardRange('month', '', '2026-12-01'), { start: '2026-12-01', end: '2026-12-31', reference: '2026-12-01' })
 })
+
+test('the 30-day forecast includes both endpoints and excludes later, paused, and already paid interest', () => {
+  const active = { ...base, status: 'active', duration: 'indefinite' }
+  const results = dashboardMetrics([
+    { ...active, startDate: '2025-01-02', receipts: [receipt('partial-interest', '2026-12-02', 0, 15000)] },
+    { ...active, startDate: '2025-01-31' },
+    { ...active, startDate: '2026-12-01' },
+    { ...active, startDate: '2025-01-15', status: 'paused' },
+    { ...active, startDate: '2025-01-15', status: 'closed', receipts: [receipt('settled', '2026-12-01', 350000, 0, 'settlement')] },
+  ], 'month', '', '2026-12-02')
+  assert.equal(results.forecast30Through, '2026-12-31')
+  assert.equal(results.forecast30, 195000)
+  assert.ok(results.forecast > results.forecast30)
+  assert.equal(results.received.totalCents, 365000)
+  assert.equal(results.accumulatedInterest, 15000)
+})

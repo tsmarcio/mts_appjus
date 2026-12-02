@@ -74,6 +74,7 @@ export function dashboardMetrics(
 ) {
   const range = dashboardRange(period, value, today)
   const forecastStart = dayNumber(range.reference)
+  const forecast30End = forecastStart + 29
   const forecastEnd = forecastStart + 364
   const months = monthBuckets(forecastStart, forecastEnd)
   const statuses = {
@@ -88,6 +89,7 @@ export function dashboardMetrics(
   let newContracts = 0
   let principalReleased = 0
   let forecast = 0
+  let forecast30 = 0
   let estimatedStatuses = false
 
   for (const contract of contracts) {
@@ -143,11 +145,13 @@ export function dashboardMetrics(
       const expected = Math.max(0, financials.interest30 - (paidInterestByMonth.get(isoDate(bucket.start).slice(0, 7)) ?? 0))
       bucket.cents += expected
       forecast += expected
+      if (dueDay <= forecast30End) forecast30 += expected
     }
   }
 
   return {
     range, received: sumReceipts(receivedInPeriod), accumulatedInterest, outstandingPrincipal,
-    newContracts, principalReleased, forecast, forecastThrough: isoDate(forecastEnd), months, statuses, estimatedStatuses,
+    newContracts, principalReleased, forecast, forecastThrough: isoDate(forecastEnd),
+    forecast30, forecast30Through: isoDate(forecast30End), months, statuses, estimatedStatuses,
   }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowRight, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
 import { currentPeriodValue, dashboardMetrics } from './dashboardMetrics'
 import type { DashboardContract, DashboardPeriod } from './dashboardMetrics'
 import { formatReceiptCents as money, formatReceiptDay, paymentCalendar } from './contractReceipts'
@@ -26,8 +26,16 @@ const portfolioStatuses = [
   { id: 'closed', label: 'Encerrados' },
 ] as const
 
-type CardId = 'entries' | 'forecast' | 'interest' | 'portfolio'
+type CardId = 'entries' | 'forecast30' | 'forecast' | 'interest' | 'portfolio'
 type PeriodSelection = { period: DashboardPeriod; value: string | null }
+type FilterPurpose = 'received' | 'projection' | 'accumulated' | 'balance'
+
+const cardPeriodLabels = {
+  received: { month: 'Recebido no mês', year: 'Recebido no ano', day: 'Recebido no dia', all: 'Todo o histórico' },
+  projection: { month: 'A partir do fim do mês', year: 'A partir do fim do ano', day: 'A partir de um dia', all: 'A partir de hoje' },
+  accumulated: { month: 'Até o fim do mês', year: 'Até o fim do ano', day: 'Até o dia escolhido', all: 'Todo o histórico' },
+  balance: { month: 'Posição no fim do mês', year: 'Posição no fim do ano', day: 'Posição no dia', all: 'Posição de hoje' },
+} satisfies Record<FilterPurpose, Record<DashboardPeriod, string>>
 
 function PeriodInput({ selection, today, label, onChange }: {
   selection: PeriodSelection
@@ -52,8 +60,9 @@ function PeriodInput({ selection, today, label, onChange }: {
   )
 }
 
-function CardPeriodFilter({ label, today, selection, onChange }: {
+function CardPeriodFilter({ label, purpose, today, selection, onChange }: {
   label: string
+  purpose: FilterPurpose
   today: string
   selection?: PeriodSelection
   onChange: (selection: PeriodSelection | undefined) => void
@@ -68,8 +77,8 @@ function CardPeriodFilter({ label, today, selection, onChange }: {
           onChange(period === 'dashboard' ? undefined : { period, value: null })
         }}
       >
-        <option value="dashboard">Filtro geral</option>
-        {periods.map(([key, text]) => <option value={key} key={key}>{text}</option>)}
+        <option value="dashboard">Usar filtro do Dashboard</option>
+        {periods.map(([key]) => <option value={key} key={key}>{cardPeriodLabels[purpose][key]}</option>)}
       </select>
       {selection ? (
         <PeriodInput label={label} selection={selection} today={today} onChange={(value) => onChange({ ...selection, value })} />
@@ -83,7 +92,7 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
   const [globalFilter, setGlobalFilter] = useState<PeriodSelection>({ period: 'month', value: null })
   const [cardFilters, setCardFilters] = useState<Partial<Record<CardId, PeriodSelection>>>({})
   const [selected, setSelected] = useState<number | null>(null)
-  const { global, entries, projection, interest, portfolio, total } = useMemo(() => {
+  const { global, entries, projection30, projection, interest, portfolio, total } = useMemo(() => {
     const cache = new Map<string, ReturnType<typeof dashboardMetrics>>()
     function calculate({ period, value }: PeriodSelection) {
       const key = `${period}:${value ?? ''}`
@@ -96,6 +105,7 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
     return {
       global: calculate(globalFilter),
       entries: calculate(cardFilters.entries ?? globalFilter),
+      projection30: calculate(cardFilters.forecast30 ?? globalFilter),
       projection: calculate(cardFilters.forecast ?? globalFilter),
       interest: calculate(cardFilters.interest ?? globalFilter),
       portfolio: calculate(cardFilters.portfolio ?? globalFilter),
@@ -105,6 +115,7 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
   const { start, end, reference } = global.range
   const forecastDate = projection.range.reference
   const expectedRange = `${formatReceiptDay(forecastDate)} a ${formatReceiptDay(projection.forecastThrough)}`
+  const expected30Range = `${formatReceiptDay(projection30.range.reference)} a ${formatReceiptDay(projection30.forecast30Through)}`
   const periodRange = globalFilter.period === 'all' ? `Até ${formatReceiptDay(reference)}`
     : globalFilter.period === 'day' ? formatReceiptDay(start)
       : `${formatReceiptDay(start)} a ${formatReceiptDay(end)}`
@@ -136,18 +147,34 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
     {
       id: 'entries',
       filterLabel: 'das entradas',
+      purpose: 'received',
       label: entryLabels[cardFilters.entries?.period ?? globalFilter.period],
       value: entries.received.totalCents,
+      definition: 'Dinheiro recebido no período.',
       note: `Juros ${money(entries.received.interestCents)} · Principal ${money(entries.received.principalCents)}`,
       total: entries.range.start && entries.received.totalCents !== total.received.totalCents ? total.received.totalCents : undefined,
       icon: ArrowDownLeft,
       tone: 'mint',
     },
     {
+      id: 'forecast30',
+      filterLabel: 'da projeção de 30 dias',
+      purpose: 'projection',
+      label: 'Juros a receber em 30 dias',
+      value: projection30.forecast30,
+      definition: 'Juros previstos nos próximos 30 dias.',
+      note: expected30Range,
+      total: undefined,
+      icon: CalendarClock,
+      tone: 'teal',
+    },
+    {
       id: 'forecast',
       filterLabel: 'da projeção',
+      purpose: 'projection',
       label: 'Juros a receber em 365 dias',
       value: projection.forecast,
+      definition: 'Juros previstos nos próximos 365 dias.',
       note: expectedRange,
       total: undefined,
       icon: CalendarRange,
@@ -156,9 +183,11 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
     {
       id: 'interest',
       filterLabel: 'dos juros acumulados',
+      purpose: 'accumulated',
       label: 'Juros acumulados',
       value: interest.accumulatedInterest,
-      note: `Recebidos desde o início até ${formatReceiptDay(interest.range.reference)}`,
+      definition: 'Somente juros recebidos desde o início.',
+      note: `Acumulado até ${formatReceiptDay(interest.range.reference)}`,
       total: interest.accumulatedInterest !== total.accumulatedInterest ? total.accumulatedInterest : undefined,
       icon: Wallet,
       tone: 'gold',
@@ -181,15 +210,17 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
       </div>
 
       <div className="finance-kpis">
-        {cards.map(({ id, filterLabel, label, value: amount, note, total: cardTotal, icon: Icon, tone }) => (
+        {cards.map(({ id, filterLabel, purpose, label, value: amount, definition, note, total: cardTotal, icon: Icon, tone }) => (
           <article className={`finance-kpi finance-${tone}`} key={id}>
             <div className="finance-icon"><Icon size={20} aria-hidden="true" /></div>
             <h2>{label}</h2>
             <strong>{money(amount)}</strong>
+            <span>{definition}</span>
             <span>{note}</span>
             {cardTotal !== undefined ? <span className="finance-kpi-total">Total geral {money(cardTotal)}</span> : null}
             <CardPeriodFilter
               label={filterLabel}
+              purpose={purpose}
               today={today}
               selection={cardFilters[id]}
               onChange={(selection) => changeCard(id, selection)}
@@ -230,7 +261,7 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
           </div>
           <p className="finance-note">
             Projeção sobre o saldo do principal, descontando os juros já pagos de cada mês.
-            {projection.estimatedStatuses ? ' Antes do histórico de status, contratos em aberto são considerados ativos.' : ''}
+            {projection.estimatedStatuses || projection30.estimatedStatuses ? ' Algumas projeções históricas estimam o status dos contratos.' : ''}
           </p>
         </section>
 
@@ -240,9 +271,9 @@ export function FinancialDashboard({ contracts }: { contracts: DashboardContract
           </header>
           <div className="finance-chart-total">
             <strong>{money(portfolio.outstandingPrincipal)}</strong>
-            <span>Capital na rua em {formatReceiptDay(portfolio.range.reference)}</span>
+            <span>Saldo de principal em aberto em {formatReceiptDay(portfolio.range.reference)}</span>
           </div>
-          <CardPeriodFilter label="da carteira" today={today} selection={cardFilters.portfolio} onChange={(selection) => changeCard('portfolio', selection)} />
+          <CardPeriodFilter label="da carteira" purpose="balance" today={today} selection={cardFilters.portfolio} onChange={(selection) => changeCard('portfolio', selection)} />
           <dl className="finance-portfolio-summary">
             <div><dt>Contratos em aberto</dt><dd>{openContracts}</dd></div>
             <div><dt>Novos contratos no período</dt><dd>{portfolio.newContracts}</dd></div>
