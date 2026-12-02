@@ -82,16 +82,8 @@
   font-size: 12px;
 }
 
-.finance-period-reset {
-  min-height: 34px;
-  padding: 4px 6px;
-  border: 0;
-  background: transparent;
-  color: #efd184;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
+.finance-filters label { font-size: 12px; font-weight: 700; }
+.finance-filters .finance-period-input { width: 88px; }
 
 .finance-card-filter {
   display: flex;
@@ -144,7 +136,6 @@
 
 .finance-panel-header,
 .finance-panel-header h2,
-.finance-periods,
 .finance-contract-link {
   display: flex;
   align-items: center;
@@ -164,31 +155,6 @@
 .finance-contract-link {
   color: #efd184;
   flex-shrink: 0;
-}
-
-.finance-periods {
-  gap: 3px;
-  flex-wrap: wrap;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 3px;
-  background: #101a23;
-}
-
-.finance-periods button {
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: #b5c2ce;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.finance-periods button[aria-pressed='true'] {
-  background: #383220;
-  color: #ffe5a2;
 }
 
 .finance-chart-total {
@@ -238,33 +204,9 @@
 }
 
 .finance-chart-received { background: #70e0b5; }
-.finance-chart-expected { background: #9abcf3; }
 .finance-chart-column[aria-pressed='true'] > span:last-child { color: #fff; }
-.finance-chart-years { overflow-x: auto; }
-.finance-chart-years .finance-chart-column { min-width: 36px; }
-
-.finance-chart-legend {
-  display: flex;
-  gap: 12px;
-  margin-top: 8px;
-  color: #a8b7c4;
-  font-size: 12px;
-}
-
-.finance-chart-legend span::before {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-  border-radius: 2px;
-  background: #70e0b5;
-  content: '';
-}
-
-.finance-chart-legend span + span::before { background: #9abcf3; }
 
 .finance-chart-column:focus-visible,
-.finance-filters button:focus-visible,
 .workspace-footer a:focus-visible {
   outline: 2px solid #efd184;
   outline-offset: 2px;
@@ -339,7 +281,6 @@
 
 @media (max-width: 560px) {
   .finance-kpi strong { font-size: 20px; }
-  .finance-filters .finance-periods { width: 100%; }
 }
 
 @media print {

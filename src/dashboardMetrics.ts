@@ -7,6 +7,10 @@ const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / dayLength
 const shortMonth = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' })
 const fullMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 
+export function previousDashboardMonth(today: string) {
+  return isoDate(dayNumber(`${today.slice(0, 7)}-01`) - 1).slice(0, 7)
+}
+
 export type DashboardContract = ReceiptContract & {
   status: 'active' | 'paused' | 'overdue' | 'closed'
   duration: string
@@ -71,15 +75,14 @@ export function dashboardMetrics(
   period: DashboardPeriod,
   value: string,
   today: string,
-  throughCalendarYear = false,
+  includeElapsedMonth = false,
 ) {
   const range = dashboardRange(period, value, today)
   const forecastStart = dayNumber(range.reference)
   const forecast30End = forecastStart + 29
   const forecastEnd = forecastStart + 364
-  const forecastMonthEnd = dashboardRange('month', range.reference.slice(0, 7), today).end
-  const yearEnd = dayNumber(range.reference.slice(0, 4) + '-12-31')
-  const months = monthBuckets(forecastStart, throughCalendarYear ? Math.max(forecastEnd, yearEnd) : forecastEnd)
+  const monthRange = dashboardRange('month', range.reference.slice(0, 7), today)
+  const months = monthBuckets(includeElapsedMonth ? dayNumber(monthRange.start) : forecastStart, forecastEnd)
   const statuses = {
     active: { count: 0, cents: 0 },
     paused: { count: 0, cents: 0 },
@@ -149,8 +152,10 @@ export function dashboardMetrics(
       if (dueDay < bucket.start || dueDay > bucket.end) continue
       const expected = Math.max(0, financials.interest30 - (paidInterestByMonth.get(isoDate(bucket.start).slice(0, 7)) ?? 0))
       bucket.cents += expected
-      if (dueDay <= forecastEnd) forecast += expected
-      if (dueDay <= forecast30End) forecast30 += expected
+      if (dueDay >= forecastStart) {
+        forecast += expected
+        if (dueDay <= forecast30End) forecast30 += expected
+      }
     }
   }
 
@@ -159,38 +164,20 @@ export function dashboardMetrics(
     newContracts, principalReleased, forecast, forecastThrough: isoDate(forecastEnd),
     forecast30, forecast30Through: isoDate(forecast30End), months, statuses, estimatedStatuses,
     receivedByMonth,
-    forecastMonthEnd,
+    forecastMonthEnd: monthRange.end,
     forecastMonth: months[0]?.cents ?? 0,
   }
 }
 
-export function interestCalendar(
-  { receivedByMonth, months }: ReturnType<typeof dashboardMetrics>,
-  year: string,
-  today: string,
-) {
-  const currentYear = today.slice(0, 4)
-  const periods = new Map<string, { received: number; expected: number }>()
-  if (year) {
-    for (let month = 1; month <= 12; month++) periods.set(`${year}-${String(month).padStart(2, '0')}`, { received: 0, expected: 0 })
-  } else {
-    for (const month of receivedByMonth.keys()) periods.set(month.slice(0, 4), { received: 0, expected: 0 })
-    periods.set(currentYear, { received: 0, expected: 0 })
-  }
-  for (const [month, interest] of receivedByMonth) {
-    const bucket = periods.get(year ? month : month.slice(0, 4))
-    if (bucket) bucket.received += interest
-  }
-  for (const { start, cents } of months) {
-    const date = isoDate(start)
-    if (!date.startsWith(currentYear)) continue
-    const bucket = periods.get(year ? date.slice(0, 7) : currentYear)
-    if (bucket) bucket.expected += cents
-  }
-  return [...periods].sort(([a], [b]) => a.localeCompare(b)).map(([key, amounts]) => ({
-    key,
-    label: year ? shortMonth.format(new Date(`${key}-01T00:00:00Z`)).replace('.', '') : key,
-    description: year ? fullMonth.format(new Date(`${key}-01T00:00:00Z`)) : key,
-    ...amounts,
-  }))
+export function receivedInterestCalendar(receivedByMonth: ReadonlyMap<string, number>, year: string) {
+  return Array.from({ length: 12 }, (_, index) => {
+    const key = `${year}-${String(index + 1).padStart(2, '0')}`
+    const date = new Date(`${key}-01T00:00:00Z`)
+    return {
+      key,
+      label: shortMonth.format(date).replace('.', ''),
+      description: fullMonth.format(date),
+      received: receivedByMonth.get(key) ?? 0,
+    }
+  })
 }

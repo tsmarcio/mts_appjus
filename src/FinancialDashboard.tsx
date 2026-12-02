@@ -1,67 +1,38 @@
 import { useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
-import { currentPeriodValue, dashboardMetrics, dashboardRange, interestCalendar } from './dashboardMetrics'
+import { dashboardMetrics, dashboardRange, previousDashboardMonth, receivedInterestCalendar } from './dashboardMetrics'
 import type { DashboardContract } from './dashboardMetrics'
-import { formatReceiptCents as money, formatReceiptDay, remainingPrincipal } from './contractReceipts'
+import { formatReceiptCents as money, formatReceiptDay, formatReceiptMonth, remainingPrincipal } from './contractReceipts'
 import './Dashboard.css'
 
-type Period = 'month' | 'year'
-type Selection = { period: Period; value: string }
+type AccumulationPeriod = 'all' | 'month' | 'year'
 type PortfolioContract = DashboardContract & { id: string; client: string }
 
-function PeriodInput({ selection, today, label, onChange }: {
-  selection: Selection
-  today: string
-  label: string
-  onChange: (value: string) => void
-}) {
-  const annual = selection.period === 'year'
-  return (
-    <input
-      aria-label={label}
-      className="finance-period-input"
-      inputMode={annual ? 'numeric' : undefined}
-      max={currentPeriodValue(selection.period, today)}
-      min={annual ? 1 : undefined}
-      onChange={(event) => onChange(event.target.value)}
-      type={annual ? 'number' : 'month'}
-      value={selection.value}
-    />
-  )
-}
-
 export function FinancialDashboard({ contracts, today }: { contracts: PortfolioContract[]; today: string }) {
-  const [general, setGeneral] = useState<Selection | null>(null)
-  const [entries, setEntries] = useState<Selection | null>(null)
-  const [projectionMonth, setProjectionMonth] = useState<string | null>(null)
-  const [annual, setAnnual] = useState<string | null>(null)
+  const [selectedYear, setSelectedYear] = useState<string | null>(null)
+  const [accumulationPeriod, setAccumulationPeriod] = useState<AccumulationPeriod>('all')
+  const [accumulationMonth, setAccumulationMonth] = useState<string | null>(null)
   const [contractId, setContractId] = useState('')
   const [selectedPeriod, setSelectedPeriod] = useState('')
 
   const currentMonth = today.slice(0, 7)
   const currentYear = today.slice(0, 4)
-  const generalSelection = general ?? { period: 'month', value: currentMonth }
-  const generalRange = dashboardRange(generalSelection.period, generalSelection.value, today)
-  const generalYear = generalRange.start.slice(0, 4)
-  const generalMonth = generalSelection.period === 'month' ? generalRange.start.slice(0, 7)
-    : generalYear === currentYear ? currentMonth : generalYear + '-01'
-  const entrySelection = entries ?? generalSelection
-  const entryRange = dashboardRange(entrySelection.period, entrySelection.value, today)
-  const year = annual === 'all' ? '' : dashboardRange('year', annual ?? generalYear, today).start.slice(0, 4)
-  const monthRange = dashboardRange('month', projectionMonth ?? generalMonth, today)
-  const monthStart = monthRange.start.slice(0, 7) === currentMonth ? today : monthRange.start
+  const previousMonth = previousDashboardMonth(today)
+  const monthRange = dashboardRange('month', currentMonth, today)
+  const yearRange = dashboardRange('year', selectedYear ?? currentYear, today)
+  const year = yearRange.start.slice(0, 4)
+  const accumulationRange = dashboardRange(accumulationPeriod,
+    accumulationPeriod === 'month' ? accumulationMonth ?? currentMonth : year, today)
 
   const current = useMemo(() => dashboardMetrics(contracts, 'all', '', today, true), [contracts, today])
-  const calendar = useMemo(() => interestCalendar(current, year, today), [current, today, year])
+  const calendar = receivedInterestCalendar(current.receivedByMonth, year)
   const annualReceived = calendar.reduce((sum, bucket) => sum + bucket.received, 0)
-  const annualExpected = calendar.reduce((sum, bucket) => sum + bucket.expected, 0)
-  let entryInterest = 0
+  const entryInterest = current.receivedByMonth.get(previousMonth) ?? 0
+  let accumulated = 0
   for (const [month, interest] of current.receivedByMonth) {
-    if (month >= entryRange.start.slice(0, 7) && month <= entryRange.reference.slice(0, 7)) entryInterest += interest
+    if (month <= accumulationRange.reference.slice(0, 7)) accumulated += interest
   }
 
-  const projection = useMemo(() => monthStart === today ? current : dashboardMetrics(contracts, 'day', monthStart, today),
-    [contracts, current, monthStart, today])
   const open = useMemo(() => contracts.filter(({ status, startDate }) => status !== 'closed' && (!startDate || startDate <= today))
     .map((contract) => ({
       ...contract,
@@ -70,26 +41,17 @@ export function FinancialDashboard({ contracts, today }: { contracts: PortfolioC
   const selectedContract = open.find(({ id }) => id === contractId)
   const principal = selectedContract?.principal ?? open.reduce((sum, contract) => sum + contract.principal, 0)
   const selectedBucket = calendar.find(({ key }) => key === selectedPeriod)
-  const maxCents = Math.max(...calendar.map(({ received, expected }) => received + expected), 1)
-
-  function changeGeneral(selection: Selection | null) {
-    setGeneral(selection)
-    setEntries(null)
-    setProjectionMonth(null)
-    setAnnual(null)
-    setSelectedPeriod('')
-  }
+  const maxCents = Math.max(...calendar.map(({ received }) => received), 1)
 
   return (
     <section aria-label="Visão financeira" className="finance-dashboard">
       <div className="finance-filters">
-        <div className="finance-periods" role="group" aria-label="Período do Dashboard">
-          <button type="button" aria-pressed={generalSelection.period === 'month'} onClick={() => changeGeneral(null)}>Mês</button>
-          <button type="button" aria-pressed={generalSelection.period === 'year'} onClick={() => changeGeneral({ period: 'year', value: currentYear })}>Ano</button>
-        </div>
-        <PeriodInput label="Período geral do Dashboard" selection={generalSelection} today={today}
-          onChange={(value) => changeGeneral({ ...generalSelection, value })} />
-        {general ? <button className="finance-period-reset" onClick={() => changeGeneral(null)} type="button">Voltar ao mês atual</button> : null}
+        <label htmlFor="finance-year">Ano</label>
+        <input className="finance-period-input" id="finance-year" type="number" inputMode="numeric" min={1} max={currentYear}
+          value={selectedYear ?? currentYear} onChange={(event) => {
+            setSelectedYear(event.target.value || null)
+            setSelectedPeriod('')
+          }} />
       </div>
 
       <div className="finance-kpis">
@@ -97,73 +59,55 @@ export function FinancialDashboard({ contracts, today }: { contracts: PortfolioC
           <div className="finance-icon"><ArrowDownLeft size={20} aria-hidden="true" /></div>
           <h2>Entradas de juros</h2>
           <strong>{money(entryInterest)}</strong>
-          <span>Juros recebidos no mês ou no ano.</span>
-          <div className="finance-card-filter">
-            <select aria-label="Período das entradas de juros" value={entrySelection.period}
-              onChange={(event) => {
-                const period = event.target.value as Period
-                setEntries({ period, value: period === 'month' ? generalMonth : generalYear })
-              }}>
-              <option value="month">Mês</option>
-              <option value="year">Ano</option>
-            </select>
-            <PeriodInput label="Data das entradas de juros" selection={entrySelection} today={today}
-              onChange={(value) => setEntries({ ...entrySelection, value })} />
-          </div>
+          <span>{formatReceiptMonth(previousMonth)}</span>
         </article>
 
         <article className="finance-kpi finance-teal">
           <div className="finance-icon"><CalendarClock size={20} aria-hidden="true" /></div>
           <h2>Juros a receber no mês</h2>
-          <strong>{money(projection.forecastMonth)}</strong>
-          <span>{formatReceiptDay(monthStart)} a {formatReceiptDay(projection.forecastMonthEnd)}</span>
-          {projection.estimatedStatuses ? <span>Estimativa do início do mês.</span> : null}
-          <div className="finance-card-filter">
-            <PeriodInput label="Mês dos juros a receber" selection={{ period: 'month', value: projectionMonth ?? generalMonth }}
-              today={today} onChange={setProjectionMonth} />
-          </div>
+          <strong>{money(current.forecastMonth)}</strong>
+          <span>{formatReceiptDay(monthRange.start)} a {formatReceiptDay(monthRange.end)}</span>
         </article>
 
         <article className="finance-kpi finance-blue">
           <div className="finance-icon"><CalendarRange size={20} aria-hidden="true" /></div>
           <h2>Juros no ano</h2>
-          <strong>{money(annualReceived + annualExpected)}</strong>
-          <span>Recebidos {money(annualReceived)}</span>
-          {(!year || year === currentYear) ? <span>Previstos até 31/12/{currentYear} {money(annualExpected)}</span> : null}
-          <div className="finance-card-filter">
-            <select aria-label="Período dos juros no ano" value={year ? 'year' : 'all'} onChange={(event) => {
-              setAnnual(event.target.value === 'all' ? 'all' : generalYear)
-              setSelectedPeriod('')
-            }}>
-              <option value="year">Ano</option>
-              <option value="all">Total</option>
-            </select>
-            {year ? <PeriodInput label="Ano dos juros" selection={{ period: 'year', value: annual ?? generalYear }} today={today}
-              onChange={(value) => { setAnnual(value); setSelectedPeriod('') }} /> : null}
-          </div>
+          <strong>{money(annualReceived)}</strong>
+          <span>{year === currentYear ? 'Até ' + formatReceiptDay(today) : year}</span>
         </article>
 
         <article className="finance-kpi finance-gold">
           <div className="finance-icon"><Wallet size={20} aria-hidden="true" /></div>
           <h2>Juros acumulados</h2>
-          <strong>{money(current.accumulatedInterest)}</strong>
+          <strong>{money(accumulated)}</strong>
+          <div className="finance-card-filter">
+            <select aria-label="Período dos juros acumulados" value={accumulationPeriod}
+              onChange={(event) => setAccumulationPeriod(event.target.value as AccumulationPeriod)}>
+              <option value="all">Total</option>
+              <option value="month">Mês</option>
+              <option value="year">Ano</option>
+            </select>
+            {accumulationPeriod === 'month' ? (
+              <input aria-label="Mês final dos juros acumulados" className="finance-period-input" max={currentMonth}
+                onChange={(event) => setAccumulationMonth(event.target.value || null)} type="month" value={accumulationMonth ?? currentMonth} />
+            ) : null}
+            {accumulationPeriod !== 'all' ? <span>Até {formatReceiptDay(accumulationRange.reference)}</span> : null}
+          </div>
         </article>
       </div>
 
       <div className="finance-details">
         <section className="finance-panel" aria-labelledby="receivables-title">
           <header className="finance-panel-header">
-            <h2 id="receivables-title"><ChartNoAxesCombined size={19} aria-hidden="true" /> {year ? 'Juros mês a mês em ' + year : 'Juros por ano'}</h2>
+            <h2 id="receivables-title"><ChartNoAxesCombined size={19} aria-hidden="true" /> {'Juros recebidos mês a mês em ' + year}</h2>
           </header>
           <div className="finance-chart-total" aria-live="polite">
-            {selectedBucket ? (
-              <span>{selectedBucket.description} · Recebidos {money(selectedBucket.received)} · Previstos {money(selectedBucket.expected)}</span>
-            ) : <span>{year ? 'Selecione um mês.' : 'Selecione um ano.'}</span>}
+            <span>{selectedBucket ? selectedBucket.description + ' · ' + money(selectedBucket.received) : 'Selecione um mês.'}</span>
           </div>
-          <div className={year ? 'finance-chart' : 'finance-chart finance-chart-years'} role="group" aria-label="Juros recebidos e previstos">
+          <div className="finance-chart" role="group" aria-label="Juros recebidos por mês">
             {calendar.map((bucket) => (
               <button
-                aria-label={bucket.description + ', recebidos ' + money(bucket.received) + ', previstos ' + money(bucket.expected)}
+                aria-label={bucket.description + ', ' + money(bucket.received)}
                 aria-pressed={selectedPeriod === bucket.key}
                 className="finance-chart-column"
                 key={bucket.key}
@@ -171,14 +115,12 @@ export function FinancialDashboard({ contracts, today }: { contracts: PortfolioC
                 type="button"
               >
                 <span className="finance-chart-track" aria-hidden="true">
-                  <span className="finance-chart-bar finance-chart-expected" style={{ height: (bucket.expected / maxCents * 100) + '%' }} />
                   <span className="finance-chart-bar finance-chart-received" style={{ height: (bucket.received / maxCents * 100) + '%' }} />
                 </span>
                 <span>{bucket.label}</span>
               </button>
             ))}
           </div>
-          <p className="finance-chart-legend"><span>Recebidos</span><span>Previstos</span></p>
         </section>
 
         <section className="finance-panel" aria-labelledby="portfolio-title">

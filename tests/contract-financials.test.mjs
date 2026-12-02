@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contractFinancials, monthlyPaymentDates, planPaymentCorrection, upcomingContractInterest, validatePayment } from '../src/contractReceipts.ts'
-import { dashboardMetrics, dashboardRange, interestCalendar } from '../src/dashboardMetrics.ts'
+import { dashboardMetrics, dashboardRange, previousDashboardMonth, receivedInterestCalendar } from '../src/dashboardMetrics.ts'
 
 const base = { startDate: '2025-01-31', principalCents: 350000, ratePercent: 30, receipts: [] }
 const receipt = (id, date, principalCents, interestCents, kind = 'payment') => ({
@@ -107,21 +107,22 @@ test('the 30-day forecast includes both endpoints and excludes later, paused, an
   assert.equal(results.accumulatedInterest, 15000)
 })
 
-test('monthly projections end at month-end and yearly totals pair recorded interest with the current year remainder', () => {
+test('month provisions cover the whole current month and annual data contains only receipts', () => {
   const active = {
-    ...base, status: 'active', duration: 'indefinite',
-    receipts: [receipt('dec25', '2025-12-31', 0, 1000), receipt('nov26', '2026-11-30', 20000, 3000)],
+    ...base, startDate: '2025-01-15', status: 'active', duration: 'indefinite',
+    receipts: [receipt('dec25', '2025-12-15', 0, 1000), receipt('nov26', '2026-11-16', 0, 3000),
+      receipt('future', '2026-11-30', 20000, 10000)],
   }
   const today = '2026-11-29'
   const metrics = dashboardMetrics([active], 'all', '', today, true)
   assert.equal(metrics.forecastMonthEnd, '2026-11-30')
-  assert.equal(metrics.forecastMonth, 105000)
-  assert.equal(metrics.accumulatedInterest, 1000)
-  const prior = interestCalendar(metrics, '2025', today)
-  assert.deepEqual(prior[11], { key: '2025-12', label: 'dez', description: 'dezembro de 2025', received: 1000, expected: 0 })
-  const current = interestCalendar(metrics, '2026', today)
+  assert.equal(metrics.forecastMonth, 102000)
+  assert.equal(metrics.accumulatedInterest, 4000)
+  const prior = receivedInterestCalendar(metrics.receivedByMonth, '2025')
+  assert.deepEqual(prior[11], { key: '2025-12', label: 'dez', description: 'dezembro de 2025', received: 1000 })
+  const current = receivedInterestCalendar(metrics.receivedByMonth, '2026')
   assert.equal(current.length, 12)
-  assert.equal(current.reduce((total, { expected }) => total + expected, 0), 210000)
-  assert.deepEqual(interestCalendar(metrics, '', today).map(({ key, received, expected }) => [key, received, expected]),
-    [['2025', 1000, 0], ['2026', 0, 210000]])
+  assert.equal(current.reduce((total, { received }) => total + received, 0), 3000)
+  assert.equal(previousDashboardMonth('2027-01-01'), '2026-12')
+  assert.equal(previousDashboardMonth(today), '2026-10')
 })
