@@ -118,8 +118,11 @@ export function dashboardMetrics<T extends DashboardContract>(
       principalReleased += contract.principalCents
     }
 
-    const settled = receipts.some(({ kind }) => kind === 'settlement')
-    const closesLater = contract.status === 'closed' && contract.receipts.some(({ kind }) => kind === 'settlement') && !settled
+    const closedWithoutPaymentOn = contract.closedWithoutPaymentOn && contract.closedWithoutPaymentOn <= range.reference
+      ? contract.closedWithoutPaymentOn : undefined
+    const settled = Boolean(closedWithoutPaymentOn) || receipts.some(({ kind }) => kind === 'settlement')
+    const closesLater = contract.status === 'closed' && !settled &&
+      (Boolean(contract.closedWithoutPaymentOn) || contract.receipts.some(({ kind }) => kind === 'settlement'))
     const history = contract.statusEvents ?? []
     let historical: (typeof history)[number] | undefined
     for (const event of history) {
@@ -131,7 +134,7 @@ export function dashboardMetrics<T extends DashboardContract>(
     const status = settled ? 'closed' : historical?.status ?? (unknown && history.length > 0 || closesLater ? 'active' : contract.status)
     const breakdown = statuses[status]
     if (!breakdown) continue
-    const financials = contractFinancials({ ...contract, receipts })
+    const financials = contractFinancials({ ...contract, receipts, closedWithoutPaymentOn })
     breakdown.count++
     breakdown.cents += status === 'closed' ? financials.total : financials.balance
     if (status !== 'closed') outstandingPrincipal += financials.balance

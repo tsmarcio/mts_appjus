@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  CircleDollarSign,
+  SlidersHorizontal,
   MessageCircle,
   Copy,
   Pencil,
@@ -33,8 +33,6 @@ import type { Session } from '@supabase/supabase-js'
 type OpenContractStatus = 'active' | 'paused' | 'overdue'
 type ContractStatus = OpenContractStatus | 'closed'
 type ContractDuration = 'indefinite' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | '11' | '12'
-type ContractTab = 'all' | 'monthly' | ContractStatus
-type DateFilterMode = 'all' | 'day' | 'month' | 'year'
 type AuthMode = 'sign-in' | 'sign-up'
 
 type Contract = {
@@ -55,6 +53,8 @@ type Contract = {
   statusEvents?: { id: number; date: string; status: ContractStatus }[]
   lastContactedOn?: string | null
   followUpOn?: string | null
+  pauseReason?: string
+  closedWithoutPaymentOn?: string
 }
 
 type Tenant = {
@@ -70,7 +70,7 @@ type AuthForm = {
   organizationName: string
 }
 
-type ContractForm = Pick<Contract, 'clientName' | 'documentNumber' | 'email' | 'phone' | 'value' | 'date' | 'status' | 'duration' | 'interestPercent'> & { address: string }
+type ContractForm = Pick<Contract, 'clientName' | 'documentNumber' | 'email' | 'phone' | 'value' | 'date' | 'status' | 'duration' | 'interestPercent'> & { address: string; pauseReason: string }
 
 type FormErrors = Partial<Record<keyof ContractForm, string>>
 
@@ -87,6 +87,8 @@ type OperationRow = {
   updated_at?: string
   last_contacted_on?: string | null
   follow_up_on?: string | null
+  pause_reason?: string | null
+  closed_without_payment_on?: string | null
   contract_receipts?: ReceiptRow[] | null
   operation_status_events?: { id: number; effective_date: string; status: ContractStatus }[] | null
   clients:
@@ -169,6 +171,7 @@ const emptyForm: ContractForm = {
   status: 'active',
   duration: 'indefinite',
   interestPercent: 30,
+  pauseReason: '',
 }
 
 const emptyAuthForm: AuthForm = {
@@ -244,6 +247,8 @@ function loadContracts() {
       receipts: Array.isArray(contract.receipts) ? contract.receipts : [],
       lastContactedOn: contract.lastContactedOn,
       followUpOn: contract.followUpOn,
+      pauseReason: contract.pauseReason,
+      closedWithoutPaymentOn: contract.closedWithoutPaymentOn,
     }))
   } catch {
     return []
@@ -278,7 +283,7 @@ function formatCurrencyAmount(value: number) {
 type ContractPage = {
   page: number
   total: number
-  counts: Partial<Record<ContractTab, number>>
+  counts: Partial<Record<ContractStatus | 'all', number>>
   closed_paid_cents: number
   rows: OperationRow[]
 }
@@ -301,17 +306,20 @@ function mapOperation(operation: OperationRow): Contract {
     receipts: (operation.contract_receipts ?? []).map(normalizeReceipt),
     lastContactedOn: operation.last_contacted_on,
     followUpOn: operation.follow_up_on,
+    pauseReason: operation.pause_reason ?? undefined,
+    closedWithoutPaymentOn: operation.closed_without_payment_on ?? undefined,
     statusEvents: operation.operation_status_events?.map(({ id, effective_date, status }) => ({ id, date: effective_date, status })),
     duration: operation.duration_indefinite ? 'indefinite' : String(operation.duration_months ?? 1) as ContractDuration,
   }
 }
 
-function getReceiptTerms(contract: Pick<Contract, 'value' | 'interestPercent' | 'date' | 'receipts'>) {
+function getReceiptTerms(contract: Pick<Contract, 'value' | 'interestPercent' | 'date' | 'receipts' | 'closedWithoutPaymentOn'>) {
   return {
     startDate: contract.date,
     principalCents: Math.round(parseCurrencyValue(contract.value) * 100),
     ratePercent: contract.interestPercent,
     receipts: contract.receipts,
+    closedWithoutPaymentOn: contract.closedWithoutPaymentOn,
   }
 }
 
@@ -336,6 +344,7 @@ function agreementFields(contract: Contract) {
     duration_indefinite: contract.duration === 'indefinite',
     duration_months: contract.duration === 'indefinite' ? null : Number(contract.duration),
     due_date: contract.date,
+    pause_reason: contract.status === 'paused' ? contract.pauseReason?.trim() : null,
   }
 }
 
@@ -343,86 +352,10 @@ function getInterestAmount(contract: Contract) {
   return contractFinancials(getReceiptTerms(contract)).interest30 / 100
 }
 
-function getReceiptsInPeriod(contract: Contract, mode: DateFilterMode, value: string) {
-  if (mode === 'all' || !value) return contract.receipts
-  const prefix = mode === 'year' ? value.slice(0, 4) : value.slice(0, 7)
-  return contract.receipts.filter((receipt) => mode === 'day' && receipt.date
-    ? receipt.date === value
-    : receipt.month.startsWith(prefix))
-}
-
-function getNextContractStatus(status: OpenContractStatus): OpenContractStatus {
-  if (status === 'active') {
-    return 'paused'
-  }
-
-  if (status === 'paused') {
-    return 'overdue'
-  }
-
-  return 'active'
-}
-
-function getStatusActionLabel(status: OpenContractStatus) {
-  return {
-    active: 'P',
-    paused: 'I',
-    overdue: 'A',
-  }[status]
-}
-
 function getCurrentMonthKey() {
   const today = new Date()
   today.setMinutes(today.getMinutes() - today.getTimezoneOffset())
   return today.toISOString().slice(0, 7)
-}
-
-function getMonthIndex(monthKey: string) {
-  const [year, month] = monthKey.split('-').map(Number)
-  return year * 12 + month - 1
-}
-
-function getContractMonthIndex(contract: Contract) {
-  return getMonthIndex(contract.date.slice(0, 7))
-}
-
-function getPeriodCycleCount(contract: Contract, mode: DateFilterMode, value: string, tab: ContractTab) {
-  if (contract.status === 'closed') {
-    if (mode === 'all' || !value) return 1
-    return getReceiptsInPeriod(contract, mode, value).length ? 1 : 0
-  }
-  if (!contract.date) {
-    return 0
-  }
-
-  const contractMonth = getContractMonthIndex(contract)
-
-  if (mode === 'month' && value) {
-    return contractMonth <= getMonthIndex(value) ? 1 : 0
-  }
-
-  if (mode === 'year' && value.length === 4) {
-    const year = Number(value)
-    const currentYear = Number(getCurrentMonthKey().slice(0, 4))
-    const periodStart = year * 12
-    const periodEnd = year === currentYear ? getMonthIndex(getCurrentMonthKey()) : periodStart + 11
-
-    if (contractMonth > periodEnd) {
-      return 0
-    }
-
-    return periodEnd - Math.max(contractMonth, periodStart) + 1
-  }
-
-  if (mode === 'day' && value) {
-    return contract.date === value ? 1 : 0
-  }
-
-  if (tab === 'monthly') {
-    return contractMonth <= getMonthIndex(getCurrentMonthKey()) ? 1 : 0
-  }
-
-  return 1
 }
 
 function onlyDigits(value: string) {
@@ -594,6 +527,7 @@ function App() {
   const editRequest = useRef<AbortController | null>(null)
   const newAgreementDraft = useRef<{ form: ContractForm; errors: FormErrors } | null>(null)
   const [initialSettlement, setInitialSettlement] = useState<{ date: string; interest: string } | null>(null)
+  const [initialClosure, setInitialClosure] = useState<string | null>(null)
   const [today, setToday] = useState(() => paymentCalendar().dateKey)
   const agreementFinancials = contractFinancials(getReceiptTerms({ ...form, receipts: editingContract?.receipts ?? [] }))
   const [includeReceivedInterest, setIncludeReceivedInterest] = useState(true)
@@ -611,7 +545,8 @@ function App() {
   const [deletingContractId, setDeletingContractId] = useState<string | null>(null)
   const [contractsRevision, setContractsRevision] = useState(0)
   const ownsSelectedBase = !isSupabaseConfigured || Boolean(tenant && tenant.ownerId === session?.user.id)
-  const lastHistoryDay = initialSettlement?.date && initialSettlement.date < today ? initialSettlement.date : today
+  const closeDate = initialSettlement?.date || initialClosure
+  const lastHistoryDay = closeDate && closeDate < today ? closeDate : today
   const historyThrough = receivedInterestCutoff && receivedInterestCutoff < lastHistoryDay ? receivedInterestCutoff : lastHistoryDay
   const showInterestHistory = !editingContract && form.date < today && Boolean(form.date) && agreementFinancials.interest30 > 0
   const generatedDates = showInterestHistory ? monthlyPaymentDates(form.date, lastHistoryDay, form.duration) : []
@@ -624,9 +559,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured)
   const [query, setQuery] = useState('')
   const [serverQuery, setServerQuery] = useState('')
-  const [contractTab, setContractTab] = useState<ContractTab>('all')
-  const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>('all')
-  const [dateFilterValue, setDateFilterValue] = useState('')
+  const [contractTab, setContractTab] = useState<ContractStatus>('active')
   const [requestedPage, setCurrentPage] = useState(1)
   const [serverPage, setServerPage] = useState<ContractPage | null>(null)
   const [loadingContractPage, setLoadingContractPage] = useState(false)
@@ -809,8 +742,8 @@ function App() {
           p_tenant_id: tenant.id,
           p_page: requestedPage,
           p_tab: contractTab,
-          p_date_mode: dateFilterMode,
-          p_date: dateFilterValue,
+          p_date_mode: 'all',
+          p_date: '',
           p_search: serverQuery,
         }).abortSignal(request.signal)
         if (request.signal.aborted) return
@@ -835,7 +768,7 @@ function App() {
       for (let offset = 0; !request.signal.aborted; offset += pageSize) {
         const { data, error } = await supabase
           .from('operations')
-          .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, last_contacted_on, follow_up_on, clients(full_name, document_number, email, phone), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount), operation_status_events(id, effective_date, status)')
+          .select('id, code, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, last_contacted_on, follow_up_on, pause_reason, closed_without_payment_on, clients(full_name, document_number, email, phone), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount), operation_status_events(id, effective_date, status)')
           .eq('tenant_id', tenant.id)
           .order('created_at', { ascending: false })
           .order('id')
@@ -858,7 +791,7 @@ function App() {
 
     void loadSupabaseContracts()
     return () => request.abort()
-  }, [session, tenant, contractsRevision, workspaceView.id, usesServerPagination, requestedPage, contractTab, dateFilterMode, dateFilterValue, serverQuery])
+  }, [session, tenant, contractsRevision, workspaceView.id, usesServerPagination, requestedPage, contractTab, serverQuery])
 
   useEffect(() => {
     if (workspaceView.id === 'liberacao') void loadPendingAccess()
@@ -867,26 +800,13 @@ function App() {
   const filteredContracts = useMemo(() => {
     if (usesServerPagination) return contracts
     const normalizedQuery = query.trim().toLowerCase()
-    const contractsByTab =
-      contractTab === 'all'
-        ? contracts
-        : contractTab === 'monthly'
-          ? contracts.filter((contract) => contract.status !== 'closed' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0)
-          : contracts.filter((contract) => contract.status === contractTab)
-
-    const contractsByDate = contractsByTab.filter((contract) => {
-      if (dateFilterMode === 'all' || !dateFilterValue) {
-        return true
-      }
-
-      return getPeriodCycleCount(contract, dateFilterMode, dateFilterValue, contractTab) > 0
-    })
+    const contractsByStatus = contracts.filter((contract) => contract.status === contractTab)
 
     if (!normalizedQuery) {
-      return contractsByDate
+      return contractsByStatus
     }
 
-    return contractsByDate.filter((contract) =>
+    return contractsByStatus.filter((contract) =>
       [
         contract.id,
         contract.clientName,
@@ -904,7 +824,7 @@ function App() {
         .toLowerCase()
         .includes(normalizedQuery),
     )
-  }, [contractTab, contracts, dateFilterMode, dateFilterValue, query, usesServerPagination])
+  }, [contractTab, contracts, query, usesServerPagination])
 
   const matchingCount = usesServerPagination ? serverPage?.total ?? 0 : filteredContracts.length
   const baseCount = usesServerPagination ? serverPage?.counts.all ?? 0 : contracts.length
@@ -919,7 +839,7 @@ function App() {
   const pageSearch = usesServerPagination ? serverQuery : query
   useEffect(() => {
     setCurrentPage(1)
-  }, [contractTab, dateFilterMode, dateFilterValue, pageSearch])
+  }, [contractTab, pageSearch])
 
   function persistContracts(nextContracts: Contract[], message = 'Alteracoes salvas no sistema.') {
     setContracts(nextContracts)
@@ -1338,7 +1258,7 @@ function App() {
     }
   }
 
-  async function openContractEdit(contract: Contract) {
+  async function openContractEdit(contract: Contract, focusStatus = false) {
     if (submittingAgreement.current || clearingBase || deletingContractId) return
     if (!newAgreementDraft.current) newAgreementDraft.current = { form, errors: formErrors }
     editRequest.current?.abort()
@@ -1348,16 +1268,21 @@ function App() {
     function fill(current: Contract) {
       const { clientName, documentNumber, email, phone, value, date, status, duration, interestPercent } = current
       setEditingContract(current)
-      setForm({ clientName, documentNumber, email, phone, value, date, status, duration, interestPercent, address: current.address ?? '' })
+      setForm({ clientName, documentNumber, email, phone, value, date, status, duration, interestPercent,
+        address: current.address ?? '', pauseReason: current.pauseReason ?? '',
+      })
     }
     fill(contract)
-    requestAnimationFrame(() => intakeHeading.current?.focus())
+    requestAnimationFrame(() => {
+      if (focusStatus && !isSupabaseConfigured) document.getElementById('contract-status')?.focus()
+      else intakeHeading.current?.focus()
+    })
     if (!supabase || !tenant || !contract.operationId) return
 
     const request = new AbortController()
     editRequest.current = request
     const { data, error } = await supabase.from('operations')
-      .select('id, code, updated_at, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, clients(full_name, document_number, email, phone, address), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount)')
+      .select('id, code, updated_at, principal_amount, interest_percentage, status, duration_months, duration_indefinite, due_date, client_id, pause_reason, closed_without_payment_on, clients(full_name, document_number, email, phone, address), contract_receipts(id, payment_month, payment_date, created_at, kind, interest_amount, principal_amount)')
       .eq('tenant_id', tenant.id)
       .eq('id', contract.operationId)
       .abortSignal(request.signal)
@@ -1369,6 +1294,7 @@ function App() {
     }
     fill(mapOperation(data as OperationRow))
     setEditingVersion(data.updated_at)
+    if (focusStatus) requestAnimationFrame(() => document.getElementById('contract-status')?.focus())
   }
 
   async function saveContractEdit(original: Contract, next: Contract) {
@@ -1412,6 +1338,10 @@ function App() {
     }
     persistContracts(contracts.map((contract) => contract.id === original.id ? edited : contract), 'Contrato atualizado.')
     closeContractEdit()
+    if (edited.status !== original.status) {
+      setContractTab(edited.status)
+      setCurrentPage(1)
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1430,6 +1360,7 @@ function App() {
       value: form.value.trim(),
       date: form.date,
       interestPercent: form.interestPercent,
+      pauseReason: form.status === 'paused' ? form.pauseReason.trim() : undefined,
     }
 
     const nextErrors = validateForm(nextContract)
@@ -1448,6 +1379,10 @@ function App() {
 
     const terms = getReceiptTerms(nextContract)
     const paidInterest = settledInterest
+    if (initialClosure !== null && (!initialClosure || initialClosure < terms.startDate || initialClosure > today)) {
+      setSystemMessage('Escolha uma data de encerramento entre o início do contrato e hoje.')
+      return
+    }
     if (initialSettlement) {
       const enteredInterest = initialSettlement.interest.trim()
       if (enteredInterest && paidInterest === 0 && !/^0+(?:[.,]0{1,2})?$/.test(enteredInterest)) {
@@ -1471,7 +1406,7 @@ function App() {
 
       const client = clientFields(nextContract)
       const agreement = agreementFields(nextContract)
-      const key = JSON.stringify([tenant.id, client, agreement, initialSettlement?.date, paidInterest, recordHistory ? historyThrough : null])
+      const key = JSON.stringify([tenant.id, client, agreement, initialSettlement?.date, initialClosure, paidInterest, recordHistory ? historyThrough : null])
       const attempt = agreementAttempt.current?.key === key
         ? agreementAttempt.current
         : { key, id: crypto.randomUUID() }
@@ -1486,7 +1421,11 @@ function App() {
           p_client: client,
           p_agreement: agreement,
         }
-        const { data, error } = recordHistory
+        const { data, error } = initialClosure
+          ? await supabase.rpc('create_agreement_unpaid_closure', {
+            ...params, p_closed_on: initialClosure, p_received_through: recordHistory ? historyThrough : null,
+          })
+          : recordHistory
           ? await supabase.rpc('create_agreement_with_received_interest', {
             ...params,
             p_received_through: historyThrough,
@@ -1500,7 +1439,9 @@ function App() {
             p_interest_paid: paidInterest / 100,
           })
           : await supabase.rpc('create_agreement', params)
-        const saved = data as { id: string; client_id: string; code: string; status?: ContractStatus; receipts?: ReceiptRow[] } | null
+        const saved = data as {
+          id: string; client_id: string; code: string; status?: ContractStatus; receipts?: ReceiptRow[]; closed_without_payment_on?: string
+        } | null
         if (error || !saved) {
           setSystemMessage(error?.code === 'P0001' ? error.message : 'Não foi possível salvar o acordo. Tente novamente.')
           return
@@ -1508,15 +1449,18 @@ function App() {
         nextContract.id = saved.code
         nextContract.clientId = saved.client_id
         nextContract.operationId = saved.id
-        if ((initialSettlement && saved.status !== 'closed') || ((initialSettlement || recordHistory) && !Array.isArray(saved.receipts))) {
+        if (((initialSettlement || initialClosure) && saved.status !== 'closed')
+          || (initialClosure && saved.closed_without_payment_on !== initialClosure)
+          || ((initialSettlement || recordHistory) && !Array.isArray(saved.receipts))) {
           setSystemMessage('Não foi possível confirmar os pagamentos. Tente salvar novamente.')
           return
         }
         nextContract.status = saved.status ?? nextContract.status
+        nextContract.closedWithoutPaymentOn = saved.closed_without_payment_on
         nextContract.receipts = (saved.receipts ?? []).map(normalizeReceipt)
         setContracts((current) => [nextContract, ...current.filter((contract) => contract.id !== saved.code)])
         setContractsRevision((current) => current + 1)
-        setSystemMessage(initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
+        setSystemMessage(initialClosure ? 'Contrato salvo como encerrado sem pagamento.' : initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
         agreementAttempt.current = null
       } catch {
         setSystemMessage('Não foi possível confirmar o cadastro. Tente salvar novamente.')
@@ -1529,6 +1473,10 @@ function App() {
       const sequence = contracts.reduce((max, contract) => Math.max(max, Number(/^MTS-(\d+)$/.exec(contract.id)?.[1]) || 0), 0)
       nextContract.id = `MTS-${String(sequence + 1).padStart(4, '0')}`
       if (recordHistory) nextContract.receipts = createLocalInterestReceipts(historyDates, agreementFinancials.interest30)
+      if (initialClosure) {
+        nextContract.status = 'closed'
+        nextContract.closedWithoutPaymentOn = initialClosure
+      }
       if (initialSettlement) {
         const previousStatus = nextContract.status === 'closed' ? 'active' : nextContract.status
         nextContract.status = 'closed'
@@ -1543,16 +1491,15 @@ function App() {
           previousStatus,
         })
       }
-      persistContracts([nextContract, ...contracts], initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
+      persistContracts([nextContract, ...contracts], initialClosure ? 'Contrato salvo como encerrado sem pagamento.' : initialSettlement ? 'Contrato salvo como quitado.' : 'Contrato salvo.')
     }
 
-    setContractTab(initialSettlement ? 'closed' : 'all')
-    setDateFilterMode('all')
-    setDateFilterValue('')
+    setContractTab(initialSettlement || initialClosure ? 'closed' : nextContract.status)
     setCurrentPage(1)
     setQuery('')
     setForm(emptyForm)
     setInitialSettlement(null)
+    setInitialClosure(null)
     setIncludeReceivedInterest(true)
     setReceivedInterestCutoff('')
     setFormErrors({})
@@ -1644,11 +1591,43 @@ function App() {
       message,
     )
     if (statusChanged) {
-      setContractTab(status === 'closed' ? 'closed' : 'all')
-      setDateFilterMode('all')
-      setDateFilterValue('')
+      setContractTab(status)
     }
     return undefined
+  }
+
+  async function setUnpaidClosure(date: string | null) {
+    const contract = receiptsContract
+    if (!contract || !ownsSelectedBase) return 'Contrato indisponível para encerrar ou reativar.'
+    if (date !== null) {
+      if (contract.status === 'closed' || !contract.date || !date || date < contract.date || date > today) {
+        return 'Escolha uma data de encerramento entre o início do contrato e hoje.'
+      }
+      if (contract.receipts.some((receipt) => receipt.date ? receipt.date > date : receipt.month > date.slice(0, 7))) {
+        return 'Escolha uma data igual ou posterior ao último pagamento registrado.'
+      }
+    } else if (!contract.closedWithoutPaymentOn) return 'Este contrato não tem encerramento sem pagamento para desfazer.'
+
+    const status = date ? 'closed' : 'active'
+    if (isSupabaseConfigured) {
+      if (!supabase || !tenant || !contract.operationId) return 'Contrato indisponível para atualizar.'
+      const { data, error } = await supabase.rpc('set_agreement_unpaid_closure', {
+        p_tenant_id: tenant.id, p_operation_id: contract.operationId, p_closed_on: date,
+      })
+      if (error) return error.code === 'P0001' ? error.message : 'Não foi possível atualizar o encerramento.'
+      if (data?.status !== status) return 'Não foi possível confirmar a alteração.'
+    }
+    persistContracts(contracts.map((item) => item.id === contract.id ? {
+      ...item,
+      status,
+      pauseReason: undefined,
+      closedWithoutPaymentOn: date ?? undefined,
+      statusEvents: isSupabaseConfigured ? item.statusEvents : [
+        ...(item.statusEvents ?? []), { id: Date.now(), date: date ?? today, status },
+      ],
+    } : item), date ? 'Contrato encerrado sem pagamento.' : 'Contrato reativado.')
+    setContractTab(status)
+    setCurrentPage(1)
   }
 
   async function removeContract(contract: Contract) {
@@ -1695,33 +1674,6 @@ function App() {
     }
   }
 
-  async function updateContractStatus(contract: Contract) {
-    if (contract.status === 'closed') return
-    const nextStatus = getNextContractStatus(contract.status)
-
-    if (isSupabaseConfigured && supabase && tenant && contract.operationId) {
-      const { error } = await supabase
-        .from('operations')
-        .update({
-          status: nextStatus,
-          risk: nextStatus === 'overdue' ? 'high' : nextStatus === 'paused' ? 'medium' : 'low',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', contract.operationId)
-        .eq('tenant_id', tenant.id)
-
-      if (error) {
-        setSystemMessage('Nao foi possivel alterar o status do contrato.')
-        return
-      }
-    }
-
-    persistContracts(
-      contracts.map((item) => (item.id === contract.id ? { ...item, status: nextStatus } : item)),
-      `Contrato alterado para ${contractStatusLabels[nextStatus]}.`,
-    )
-  }
-
   async function clearContracts(scope: 'all' | 'open') {
     if (!ownsSelectedBase || clearingBase || deletingContractId) return
 
@@ -1750,9 +1702,7 @@ function App() {
       }
 
       closeContractEdit()
-      setContractTab('all')
-      setDateFilterMode('all')
-      setDateFilterValue('')
+      setContractTab('active')
       setQuery('')
       setCurrentPage(1)
     } catch {
@@ -1997,19 +1947,14 @@ function App() {
                 <div className="contract-list">
                   <div className="contract-tabs" aria-label="Filtrar contratos por status">
                     {[
-                      { label: 'Todos', value: 'all' as ContractTab },
-                      { label: 'Mensal', value: 'monthly' as ContractTab },
-                      { label: 'Ativos', value: 'active' as ContractTab },
-                      { label: 'Pausados', value: 'paused' as ContractTab },
-                      { label: 'Inadimplentes', value: 'overdue' as ContractTab },
-                      { label: 'Encerrados', value: 'closed' as ContractTab },
+                      { label: 'Ativos', value: 'active' as ContractStatus },
+                      { label: 'Pausados', value: 'paused' as ContractStatus },
+                      { label: 'Inadimplentes', value: 'overdue' as ContractStatus },
+                      { label: 'Encerrados', value: 'closed' as ContractStatus },
                     ].map((tab) => {
                       const count =
                         usesServerPagination ? serverPage?.counts[tab.value] ?? 0
-                          : tab.value === 'all' ? contracts.length
-                          : tab.value === 'monthly'
-                            ? contracts.filter((contract) => contract.status !== 'closed' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0).length
-                            : contracts.filter((contract) => contract.status === tab.value).length
+                          : contracts.filter((contract) => contract.status === tab.value).length
                       return (
                         <button
                           className={contractTab === tab.value ? 'active' : undefined}
@@ -2023,50 +1968,6 @@ function App() {
                         </button>
                       )
                     })}
-                  </div>
-                  <div
-                    className="contract-date-tools"
-                    aria-label="Filtros por data dos contratos"
-                  >
-                    <div className="date-mode-tabs" role="group" aria-label="Periodo do filtro">
-                      {[
-                        { label: 'Todos', value: 'all' as DateFilterMode },
-                        { label: 'Dia', value: 'day' as DateFilterMode },
-                        { label: 'Mês', value: 'month' as DateFilterMode },
-                        { label: 'Ano', value: 'year' as DateFilterMode },
-                      ].map((item) => (
-                        <button
-                          className={dateFilterMode === item.value ? 'active' : undefined}
-                          aria-pressed={dateFilterMode === item.value}
-                          key={item.value}
-                          onClick={() => {
-                            setDateFilterMode(item.value)
-                            setDateFilterValue('')
-                          }}
-                          type="button"
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
-                    {dateFilterMode !== 'all' ? (
-                      <label className="date-filter-field">
-                        <span className="sr-only">{dateFilterMode === 'day' ? 'Filtrar dia' : dateFilterMode === 'month' ? 'Filtrar mês' : 'Filtrar ano'}</span>
-                        <input
-                          aria-label="Valor do filtro de data"
-                          inputMode={dateFilterMode === 'year' ? 'numeric' : undefined}
-                          maxLength={dateFilterMode === 'year' ? 4 : undefined}
-                          onChange={(event) =>
-                            setDateFilterValue(
-                              dateFilterMode === 'year'
-                                ? event.target.value.replace(/\D/g, '').slice(0, 4)
-                                : event.target.value,
-                            )}
-                          type={dateFilterMode === 'day' ? 'date' : dateFilterMode === 'month' ? 'month' : 'text'}
-                          value={dateFilterValue}
-                        />
-                      </label>
-                    ) : null}
                   </div>
                   {usesServerPagination && (loadingContractPage || !serverPage) ? (
                     <div className="empty-state"><strong>{loadingContractPage ? 'Carregando contratos…' : 'Página de contratos indisponível'}</strong></div>
@@ -2104,6 +2005,8 @@ function App() {
                           </div>
                           <div className="contract-state">
                             <span className={`status-badge status-${contract.status}`}>{contractStatusLabels[contract.status]}</span>
+                            {contract.status === 'paused' && contract.pauseReason ? <small>{contract.pauseReason}</small> : null}
+                            {contract.closedWithoutPaymentOn ? <small>Sem pagamento · {formatReceiptDay(contract.closedWithoutPaymentOn)}</small> : null}
                           </div>
                           <div className="row-actions">
                             <button
@@ -2148,14 +2051,14 @@ function App() {
                             )}
                             {contract.status !== 'closed' ? (
                               <button
-                                className={`icon-button status-cycle-button status-cycle-${contract.status}`}
-                                onClick={() => void updateContractStatus(contract)}
-                                title={`Alterar para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
+                                className="icon-button"
+                                disabled={savingAgreement || clearingBase || Boolean(deletingContractId) || Boolean(editingContract)}
+                                onClick={() => void openContractEdit(contract, true)}
+                                title="Alterar status"
                                 type="button"
-                                aria-label={`Alterar status de ${contract.clientName} para ${contractStatusLabels[getNextContractStatus(contract.status)]}`}
+                                aria-label={`Alterar status de ${contract.clientName}`}
                               >
-                                <CircleDollarSign size={13} aria-hidden="true" />
-                                <span>{getStatusActionLabel(contract.status)}</span>
+                                <SlidersHorizontal size={14} aria-hidden="true" />
                               </button>
                             ) : null}
                             <button
@@ -2180,8 +2083,7 @@ function App() {
                   {contractTab === 'closed' && matchingCount > 0 && !loadingContractPage ? (
                     <div className="contracts-total">
                       <span>Total pago no filtro</span>
-                      <strong>{formatReceiptCents(usesServerPagination ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap((contract) =>
-                        getReceiptsInPeriod(contract, dateFilterMode, dateFilterValue))).totalCents)}</strong>
+                      <strong>{formatReceiptCents(usesServerPagination ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap(({ receipts }) => receipts)).totalCents)}</strong>
                     </div>
                   ) : null}
                   <ContractPagination page={currentPage} total={totalPages} onPageChange={setCurrentPage} />
@@ -2327,6 +2229,12 @@ function App() {
                         {editingContract?.status === 'closed' ? <option value="closed">Encerrado</option> : null}
                       </select>
                     </FormField>
+                    {form.status === 'paused' ? (
+                      <FormField id="contract-pause-reason" label="Motivo da pausa" wide>
+                        <input id="contract-pause-reason" maxLength={300} value={form.pauseReason}
+                          onChange={(event) => updateForm('pauseReason', event.target.value)} />
+                      </FormField>
+                    ) : null}
                   </fieldset>
 
                   {showInterestHistory ? (
@@ -2363,7 +2271,7 @@ function App() {
                     </fieldset>
                   ) : null}
                   <dl className="agreement-interest" aria-live="polite">
-                    <div><dt>Juros 30D</dt><dd>{formatReceiptCents((editingContract ? editingContract.status === 'closed' : Boolean(initialSettlement)) ? 0 : agreementFinancials.interest30)}</dd></div>
+                    <div><dt>Juros 30D</dt><dd>{formatReceiptCents((editingContract ? editingContract.status === 'closed' : Boolean(closeDate)) ? 0 : agreementFinancials.interest30)}</dd></div>
                     <div><dt>{editingContract ? 'Juros acumulados' : 'Juros a registrar'}</dt><dd>{formatReceiptCents(editingContract ? agreementFinancials.interest : (recordHistory ? historyTotal : 0) + settledInterest)}</dd></div>
                   </dl>
                   {!editingContract ? <>
@@ -2371,11 +2279,32 @@ function App() {
                     <input
                       checked={Boolean(initialSettlement)}
                       disabled={savingAgreement}
-                      onChange={(event) => setInitialSettlement(event.target.checked ? { date: today, interest: '' } : null)}
+                      onChange={(event) => {
+                        setInitialSettlement(event.target.checked ? { date: today, interest: '' } : null)
+                        if (event.target.checked) setInitialClosure(null)
+                      }}
                       type="checkbox"
                     />
                     Contrato já quitado
                   </label>
+                  {ownsSelectedBase ? (
+                    <label className="agreement-settlement-check">
+                      <input checked={initialClosure !== null} disabled={savingAgreement} type="checkbox" onChange={(event) => {
+                        setInitialClosure(event.target.checked ? today : null)
+                        if (event.target.checked) {
+                          setInitialSettlement(null)
+                          setIncludeReceivedInterest(false)
+                        }
+                      }} />
+                      Encerrar sem pagamento (R$ 0,00)
+                    </label>
+                  ) : null}
+                  {initialClosure !== null ? (
+                    <FormField id="unpaid-closure-date" label="Data do encerramento" wide>
+                      <input id="unpaid-closure-date" disabled={savingAgreement} min={form.date || undefined} max={today}
+                        type="date" required value={initialClosure} onChange={(event) => setInitialClosure(event.target.value)} />
+                    </FormField>
+                  ) : null}
                   {initialSettlement ? (
                     <div className="agreement-settlement-fields">
                       <FormField id="settlement-date" label="Data da quitação">
@@ -2420,7 +2349,7 @@ function App() {
               status: contract.status,
               statusLabel: contractStatusLabels[contract.status],
               rate: contract.interestPercent,
-              monthlyActive: contract.status === 'active' && getPeriodCycleCount(contract, 'all', '', 'monthly') > 0,
+              monthlyActive: contract.status === 'active' && Boolean(contract.date) && contract.date.slice(0, 7) <= getCurrentMonthKey(),
               terms: getReceiptTerms(contract),
             }))} />
           ) : null}
@@ -2504,6 +2433,7 @@ function App() {
             today={today}
             contract={getReceiptTerms(receiptsContract)}
             duration={receiptsContract.duration}
+            onUnpaidClosure={ownsSelectedBase ? setUnpaidClosure : undefined}
             onRegisterHistory={allowExistingHistory ? registerExistingHistory : undefined}
             key={receiptsContract.id}
             onClose={() => setReceiptsContractId(null)}

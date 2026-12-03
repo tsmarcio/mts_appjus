@@ -27,6 +27,7 @@ declare
   target uuid := gen_random_uuid();
   partial uuid := gen_random_uuid();
   settlement uuid := gen_random_uuid();
+  closed_new uuid := gen_random_uuid();
   result jsonb;
   version timestamptz;
   terms jsonb := '{"principal_amount":1000,"status":"active","interest_percentage":30,"duration_indefinite":true,"due_date":"2025-01-01"}';
@@ -88,9 +89,35 @@ begin
   update public.operations set last_contacted_on = '2025-02-01', follow_up_on = '2025-02-08' where id = target and tenant_id = tenant;
   assert exists (select 1 from public.operations where id = target and last_contacted_on = '2025-02-01' and follow_up_on = '2025-02-08'),
     'Contract contact dates were not persisted';
+
+  select updated_at into version from public.operations where id = target;
+  perform public.update_agreement(tenant,target,version,'{"full_name":"Regression edited"}',
+    terms || '{"principal_amount":1100,"status":"paused","pause_reason":"Pausa combinada"}');
+  result := public.list_contract_page(tenant,1,'paused','all','','');
+  assert result->'rows'->0->>'pause_reason' = 'Pausa combinada', 'Pause reason did not follow status';
+  begin
+    perform public.set_agreement_unpaid_closure(tenant,target,'2025-01-15');
+    raise exception 'Expected paid date guard' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
+  result := public.set_agreement_unpaid_closure(tenant,target,'2025-03-01');
+  assert result->>'status' = 'closed' and result->>'closed_without_payment_on' = '2025-03-01', 'Zero closure failed';
+  assert (select count(*) from public.contract_receipts where operation_id = target) = 1, 'Closure generated or deleted a receipt';
+  assert exists (select 1 from public.operation_status_events where operation_id=target and status='closed' and effective_date='2025-03-01'),
+    'Closure did not preserve its effective date';
+  assert (public.set_agreement_unpaid_closure(tenant,target,null)->>'status') = 'active', 'Could not reopen zero closure';
+  result := public.create_agreement_unpaid_closure(tenant,closed_new,'{"full_name":"Regression closed on creation"}',terms,'2025-03-01',null);
+  assert result->>'status' = 'closed' and not exists(select 1 from public.contract_receipts where operation_id = closed_new),
+    'New zero closure registered money';
+
   perform set_config('request.jwt.claim.sub', gen_random_uuid()::text, true);
   update public.operations set follow_up_on = null where id = target and tenant_id = tenant;
   assert not found, 'Unauthorized contact update';
+  begin
+    perform public.set_agreement_unpaid_closure(tenant,closed_new,null);
+    raise exception 'Expected owner-only closure' using errcode = 'XX000';
+  exception when raise_exception then null;
+  end;
   begin
     perform public.update_agreement(tenant, target, version, '{"full_name":"Unauthorized edit"}', terms);
     raise exception 'Expected tenant guard' using errcode = 'XX000';

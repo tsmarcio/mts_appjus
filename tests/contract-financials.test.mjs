@@ -73,6 +73,16 @@ test('partial settlement, full settlement, and reversing principal reconcile cas
   assert.equal(contractFinancials({ ...base, receipts: reversal.receipts }).balance, 100000)
 })
 
+test('closing without payment removes the balance and preserves cash and its historical position', () => {
+  const payment = receipt('partial', '2025-02-28', 100000, 10000)
+  const contract = { ...base, duration: 'indefinite', status: 'closed', closedWithoutPaymentOn: '2025-03-31', receipts: [payment] }
+  assert.deepEqual(contractFinancials(contract), {
+    principal: 350000, balance: 0, interest30: 0, interest: 10000, paidPrincipal: 0, total: 110000,
+  })
+  assert.equal(dashboardMetrics([contract], 'month', '2025-02', '2026-12-02').outstandingPrincipal, 250000)
+  assert.equal(dashboardMetrics([contract], 'month', '2025-03', '2026-12-02').outstandingPrincipal, 0)
+})
+
 test('historical projections use the latest status on the reference date', () => {
   const contract = {
     ...base, status: 'active', duration: 'indefinite',

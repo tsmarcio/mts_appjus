@@ -26,6 +26,7 @@ export type ReceiptContract = {
   principalCents: number
   ratePercent: number
   receipts: ContractReceipt[]
+  closedWithoutPaymentOn?: string
 }
 
 export function parseReceiptValue(value: string) {
@@ -84,7 +85,7 @@ export function sumReceipts(receipts: ContractReceipt[]) {
 }
 
 export function remainingPrincipal(contract: ReceiptContract, principalPaid = sumReceipts(contract.receipts).principalCents) {
-  if (contract.receipts.some(({ kind }) => kind === 'settlement')) return 0
+  if (contract.closedWithoutPaymentOn || contract.receipts.some(({ kind }) => kind === 'settlement')) return 0
   return Math.max(0, contract.principalCents - principalPaid)
 }
 
@@ -147,7 +148,7 @@ export function upcomingContractInterest(contract: ReceiptContract, duration: st
 export function contractFinancials(contract: ReceiptContract) {
   const { interestCents, principalCents, totalCents } = sumReceipts(contract.receipts)
   const balance = remainingPrincipal(contract, principalCents)
-  const paidPrincipal = balance === 0 ? principalCents : 0
+  const paidPrincipal = balance === 0 && !contract.closedWithoutPaymentOn ? principalCents : 0
   return {
     interest30: monthlyInterestCents(balance, contract.ratePercent),
     interest: interestCents,
@@ -182,6 +183,9 @@ export function validatePayment(contract: ReceiptContract, payment: ContractPaym
   const total = principalCents + interestCents
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < contract.startDate || date > today) {
     return 'Escolha uma data entre o início do contrato e hoje.'
+  }
+  if (contract.closedWithoutPaymentOn && date > contract.closedWithoutPaymentOn) {
+    return 'Escolha uma data até o encerramento do contrato.'
   }
   if (total <= 0 || total > 99_999_999_999_999) return 'Informe um valor de pagamento válido.'
   if (principalCents > balance) return 'O abatimento deve ser de até o valor do saldo.'

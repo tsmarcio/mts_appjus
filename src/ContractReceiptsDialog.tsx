@@ -13,19 +13,21 @@ type Props = {
   duration: string
   onRegisterHistory?: (start: string, through: string) => Promise<string | undefined>
   onRecord: (payment: ContractPayment, correctionId?: string) => Promise<string | undefined>
+  onUnpaidClosure?: (date: string | null) => Promise<string | undefined>
   onClose: () => void
 }
 
-export function ContractReceiptsDialog({ client, status, today, contract, duration, onRegisterHistory, onRecord, onClose }: Props) {
+export function ContractReceiptsDialog({ client, status, today, contract, duration, onRegisterHistory, onRecord, onUnpaidClosure, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const attempt = useRef<ContractPayment>(null)
   const schedule = status === 'active' ? upcomingContractInterest(contract, duration, today) : []
   const closing = contract.receipts.find(({ kind }) => kind === 'settlement')
-  const lastDate = closing && (closing.date ?? (
+  const unpaidClosure = contract.closedWithoutPaymentOn
+  const lastDate = unpaidClosure ?? (closing && (closing.date ?? (
     today.startsWith(closing.month)
       ? today
       : new Date(Date.UTC(Number(closing.month.slice(0, 4)), Number(closing.month.slice(5, 7)), 0)).toISOString().slice(0, 10)
-  ))
+  )))
   const [date, setDate] = useState(lastDate ?? today)
   const [principal, setPrincipal] = useState('')
   const [interest, setInterest] = useState('')
@@ -108,6 +110,27 @@ export function ContractReceiptsDialog({ client, status, today, contract, durati
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!confirmingReversal) void save()
+  }
+
+  async function changeUnpaidClosure(closingDate: string | null) {
+    if (!onUnpaidClosure || pending) return
+    if (closingDate !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(closingDate) || closingDate < contract.startDate || closingDate > today)) {
+      setError('Escolha uma data de encerramento entre o início do contrato e hoje.')
+      return
+    }
+    const prompt = closingDate === null ? 'Reativar este contrato?' : 'Encerrar este contrato com R$ 0,00 de principal e R$ 0,00 de juros?'
+    if (!window.confirm(prompt)) return
+    setError('')
+    setPending(true)
+    try {
+      const failure = await onUnpaidClosure(closingDate)
+      if (failure) setError(failure)
+      else dialog.current?.close()
+    } catch {
+      setError('Não foi possível confirmar a alteração. Tente novamente.')
+    } finally {
+      setPending(false)
+    }
   }
 
   async function saveHistory(event: FormEvent<HTMLFormElement>) {
@@ -194,6 +217,15 @@ export function ContractReceiptsDialog({ client, status, today, contract, durati
             Cancelar edição
           </button>
         ) : null}
+        {unpaidClosure && !correction ? (
+          <div className="receipt-form">
+            <p>Encerrado sem pagamento em {formatReceiptDay(unpaidClosure)}.</p>
+            {error ? <p role="alert" className="receipt-feedback">{error}</p> : null}
+            {onUnpaidClosure ? (
+              <button className="ghost-button" type="button" disabled={pending} onClick={() => void changeUnpaidClosure(null)}>Reativar contrato</button>
+            ) : null}
+          </div>
+        ) : (
         <form className="receipt-form" onChange={() => setError('')} onSubmit={handleSubmit}>
           <div className="receipt-amounts">
             {balance > 0 ? (
@@ -210,7 +242,7 @@ export function ContractReceiptsDialog({ client, status, today, contract, durati
           <div className="receipt-date-row">
             <label className="receipt-field">
               Data do pagamento
-              <input disabled={pending} max={correction ? today : lastDate ?? today} min={contract.startDate} onChange={(event) => setDate(event.target.value)} required type="date" value={date} />
+              <input disabled={pending} max={unpaidClosure ?? (correction ? today : lastDate ?? today)} min={contract.startDate} onChange={(event) => setDate(event.target.value)} required type="date" value={date} />
             </label>
             {balance > 0 ? (
               <button
@@ -247,7 +279,11 @@ export function ContractReceiptsDialog({ client, status, today, contract, durati
               {pending ? 'Salvando…' : correction ? 'Salvar edição' : principalCents > 0 && principalCents === balance ? 'Registrar quitação' : 'Registrar pagamento'}
             </button>
           )}
+          {onUnpaidClosure && status !== 'closed' && !correction && [principal, interest].every((value) => !value.trim() || /^0+(?:[.,]0{1,2})?$/.test(value.trim())) ? (
+            <button className="ghost-button" type="button" disabled={pending} onClick={() => void changeUnpaidClosure(date)}>Encerrar sem pagamento (R$ 0,00)</button>
+          ) : null}
         </form>
+        )}
 
         {contract.receipts.length ? (
           <section aria-labelledby="receipt-history-title" className="receipt-history">
