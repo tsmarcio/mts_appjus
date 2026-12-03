@@ -199,6 +199,74 @@
 .finance-contact-form input { color-scheme: dark; }
 .finance-contacts .finance-contact-feedback { color: #efd184; }
 
+.finance-calculation-button {
+  justify-self: start;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--tone, #efd184);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.finance-calculation-button:hover { text-decoration: underline; }
+
+.finance-wallet-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.finance-wallet-actions .finance-contract-link { margin-top: 0; }
+
+.finance-calculation-dialog {
+  width: min(490px, calc(100% - 24px));
+  max-height: min(80dvh, 620px);
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #111e28;
+  color: #f7fafc;
+}
+
+.finance-calculation-dialog::backdrop { background: rgb(6 12 18 / 72%); }
+
+.finance-calculation-dialog header,
+.finance-calculation-total,
+.finance-calculation-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.finance-calculation-dialog header h2 { font-size: 16px; }
+.finance-calculation-dialog header button { flex-shrink: 0; }
+.finance-calculation-dialog p,
+.finance-calculation-dialog small { color: #a8b7c4; font-size: 11px; }
+.finance-calculation-total { margin-top: 9px; padding-block: 7px; border-bottom: 1px solid var(--line); }
+.finance-calculation-total strong { color: #efd184; }
+
+.finance-calculation-list,
+.finance-calculation-payments {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finance-calculation-list > li { padding-block: 7px; border-bottom: 1px solid var(--line); }
+.finance-calculation-list summary { cursor: pointer; }
+.finance-calculation-list summary .finance-calculation-row { display: inline-flex; width: calc(100% - 20px); }
+.finance-calculation-payments { padding: 4px 0 0 15px; }
+.finance-calculation-row { font-size: 12px; overflow-wrap: anywhere; }
+.finance-calculation-row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+
 .finance-panel-header,
 .finance-panel-header h2,
 .finance-contract-link {
@@ -272,6 +340,7 @@
 .finance-chart-column[aria-pressed='true'] > span:last-child { color: #fff; }
 
 .finance-chart-column:focus-visible,
+.finance-calculation-button:focus-visible,
 .workspace-footer a:focus-visible {
   outline: 2px solid #efd184;
   outline-offset: 2px;
@@ -349,5 +418,6 @@
 }
 
 @media print {
-  .workspace-footer { display: none !important; }
+  .workspace-footer,
+  .finance-calculation-dialog { display: none !important; }
 }

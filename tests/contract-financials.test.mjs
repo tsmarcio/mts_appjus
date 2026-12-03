@@ -133,7 +133,11 @@ test('month provisions cover the whole current month and annual data contains on
   const metrics = dashboardMetrics([active], 'all', '', today, true)
   assert.equal(metrics.forecastMonthEnd, '2026-11-30')
   assert.equal(metrics.forecastMonth, 102000)
+  assert.deepEqual(metrics.monthProvision.map(({ date, cents, balance, paid }) => [date, cents, balance, paid]),
+    [['2026-11-15', 102000, 350000, 3000]])
   assert.equal(metrics.accumulatedInterest, 4000)
+  assert.deepEqual(metrics.interestReceipts.map(({ receipt }) => receipt.id), ['dec25', 'nov26'])
+  assert.equal(metrics.interestReceipts.reduce((sum, { receipt }) => sum + receipt.interestCents, 0), metrics.accumulatedInterest)
   const prior = receivedInterestCalendar(metrics.receivedByMonth, '2025')
   assert.deepEqual(prior[11], { key: '2025-12', label: 'dez', description: 'dezembro de 2025', received: 1000 })
   const current = receivedInterestCalendar(metrics.receivedByMonth, '2026')

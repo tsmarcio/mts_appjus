@@ -70,8 +70,8 @@ function paymentBy(receipt: ContractReceipt, reference: string, today: string) {
   return reference === today || day === monthlyDueDay(year, month, 31)
 }
 
-export function dashboardMetrics(
-  contracts: DashboardContract[],
+export function dashboardMetrics<T extends DashboardContract>(
+  contracts: T[],
   period: DashboardPeriod,
   value: string,
   today: string,
@@ -91,6 +91,8 @@ export function dashboardMetrics(
   }
   const receivedInPeriod: ContractReceipt[] = []
   const receivedByMonth = new Map<string, number>()
+  const interestReceipts: { contract: T; receipt: ContractReceipt }[] = []
+  const monthProvision: { contract: T; date: string; cents: number; balance: number; paid: number }[] = []
   let accumulatedInterest = 0
   let outstandingPrincipal = 0
   let newContracts = 0
@@ -103,6 +105,7 @@ export function dashboardMetrics(
     const receipts = contract.receipts.filter((receipt) => paymentBy(receipt, range.reference, today))
     for (const receipt of receipts) {
       accumulatedInterest += receipt.interestCents
+      if (receipt.interestCents > 0) interestReceipts.push({ contract, receipt })
       receivedByMonth.set(receipt.month, (receivedByMonth.get(receipt.month) ?? 0) + receipt.interestCents)
       if (receipt.date ? receipt.date >= range.start : period !== 'day' && receipt.month >= range.start.slice(0, 7)) {
         receivedInPeriod.push(receipt)
@@ -150,8 +153,12 @@ export function dashboardMetrics(
       if (cycle < 1 || cycle > term) continue
       const dueDay = Date.UTC(year, month, monthlyDueDay(year, month + 1, start.getUTCDate())) / dayLength
       if (dueDay < bucket.start || dueDay > bucket.end) continue
-      const expected = Math.max(0, financials.interest30 - (paidInterestByMonth.get(isoDate(bucket.start).slice(0, 7)) ?? 0))
+      const paid = paidInterestByMonth.get(isoDate(bucket.start).slice(0, 7)) ?? 0
+      const expected = Math.max(0, financials.interest30 - paid)
       bucket.cents += expected
+      if (bucket === months[0] && expected > 0) {
+        monthProvision.push({ contract, date: isoDate(dueDay), cents: expected, balance: financials.balance, paid })
+      }
       if (dueDay >= forecastStart) {
         forecast += expected
         if (dueDay <= forecast30End) forecast30 += expected
@@ -164,6 +171,8 @@ export function dashboardMetrics(
     newContracts, principalReleased, forecast, forecastThrough: isoDate(forecastEnd),
     forecast30, forecast30Through: isoDate(forecast30End), months, statuses, estimatedStatuses,
     receivedByMonth,
+    interestReceipts,
+    monthProvision,
     forecastMonthEnd: monthRange.end,
     forecastMonth: months[0]?.cents ?? 0,
   }
