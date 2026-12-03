@@ -24,6 +24,7 @@ import type { ContractPayment, ContractReceipt, ReceiptRow } from './contractRec
 import { FormField } from './FormField'
 import { WorkspaceNavigation } from './Navigation'
 import { FinancialDashboard } from './FinancialDashboard'
+import { HealthNotice } from './HealthNotice'
 import type { ContactDates } from './contractContacts'
 import { WorkspaceFooter } from './WorkspaceFooter'
 import { useWorkspaceView } from './workspaceRoutes'
@@ -559,7 +560,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured)
   const [query, setQuery] = useState('')
   const [serverQuery, setServerQuery] = useState('')
-  const [contractTab, setContractTab] = useState<ContractStatus>('active')
+  const [contractTab, setContractTab] = useState<ContractStatus | 'all'>('active')
   const [requestedPage, setCurrentPage] = useState(1)
   const [serverPage, setServerPage] = useState<ContractPage | null>(null)
   const [loadingContractPage, setLoadingContractPage] = useState(false)
@@ -800,7 +801,7 @@ function App() {
   const filteredContracts = useMemo(() => {
     if (usesServerPagination) return contracts
     const normalizedQuery = query.trim().toLowerCase()
-    const contractsByStatus = contracts.filter((contract) => contract.status === contractTab)
+    const contractsByStatus = contractTab === 'all' ? contracts : contracts.filter((contract) => contract.status === contractTab)
 
     if (!normalizedQuery) {
       return contractsByStatus
@@ -1892,6 +1893,7 @@ function App() {
           <section className="system-message" aria-live="polite">
             {systemMessage}
           </section>
+          {import.meta.env.PROD && isSupabaseConfigured && (ownsSelectedBase || isAppAdmin) ? <HealthNotice /> : null}
 
           {workspaceView.id === 'dashboard' ? (
             <FinancialDashboard
@@ -1946,15 +1948,16 @@ function App() {
 
                 <div className="contract-list">
                   <div className="contract-tabs" aria-label="Filtrar contratos por status">
-                    {[
+                    {([
+                      { label: 'Todos', value: 'all' },
                       { label: 'Ativos', value: 'active' as ContractStatus },
                       { label: 'Pausados', value: 'paused' as ContractStatus },
                       { label: 'Inadimplentes', value: 'overdue' as ContractStatus },
                       { label: 'Encerrados', value: 'closed' as ContractStatus },
-                    ].map((tab) => {
+                    ] as const).map((tab) => {
                       const count =
                         usesServerPagination ? serverPage?.counts[tab.value] ?? 0
-                          : contracts.filter((contract) => contract.status === tab.value).length
+                          : tab.value === 'all' ? contracts.length : contracts.filter((contract) => contract.status === tab.value).length
                       return (
                         <button
                           className={contractTab === tab.value ? 'active' : undefined}

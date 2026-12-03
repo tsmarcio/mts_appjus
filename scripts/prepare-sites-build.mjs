@@ -103,9 +103,34 @@ function cleanEnvValue(value) {
   return String(value || '').replace(/^\\uFEFF/, '').trim()
 }
 
+async function databaseHealth(env) {
+  const url = cleanEnvValue(env.VITE_SUPABASE_URL || env.SUPABASE_URL)
+  const key = cleanEnvValue(env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY)
+  if (!url || !key) return false
+  try {
+    const response = await fetch(new URL('/rest/v1/rpc/app_database_health', url), {
+      method: 'POST',
+      headers: { apikey: key, 'content-type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(5000),
+    })
+    return response.ok && await response.json() === true
+  } catch {
+    return false
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
+    if (url.pathname === '/healthz') {
+      if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+      const healthy = await databaseHealth(env)
+      return Response.json({ database: healthy ? 'available' : 'unavailable' }, {
+        status: healthy ? 200 : 503,
+        headers: { 'cache-control': 'no-store' },
+      })
+    }
     const textAsset = textAssets[url.pathname]
 
     if (textAsset) {
@@ -135,10 +160,11 @@ export default {
     }) + '</script>'
     const responseHtml = html.replace('</head>', runtimeConfigScript + '</head>')
 
-    return new Response(responseHtml, {
+    return new Response(request.method === 'HEAD' ? null : responseHtml, {
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
+        'x-mts-appjus': 'app',
       },
     })
   },

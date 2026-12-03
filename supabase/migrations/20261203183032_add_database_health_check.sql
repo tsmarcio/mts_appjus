@@ -1,0 +1,10 @@
+create function public.app_database_health()
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $$ select true $$;
+
+revoke all on function public.app_database_health() from public, anon, authenticated;
+grant execute on function public.app_database_health() to anon, authenticated;
