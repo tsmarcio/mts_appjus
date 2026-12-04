@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { MessageCircle } from 'lucide-react'
 import { formatReceiptDay } from './contractReceipts'
 import { upcomingContractContacts } from './contractContacts'
@@ -7,11 +7,12 @@ import type { ContactContract, ContactDates } from './contractContacts'
 
 type Props = {
   contracts: ContactContract[]
+  help: ReactNode
   today: string
   onSave: (contractId: string, dates: ContactDates) => Promise<string | undefined>
 }
 
-export function ContractContacts({ contracts, today, onSave }: Props) {
+export function ContractContacts({ contracts, help, today, onSave }: Props) {
   const [editing, setEditing] = useState('')
   const [lastContact, setLastContact] = useState('')
   const [followUp, setFollowUp] = useState('')
@@ -53,6 +54,7 @@ export function ContractContacts({ contracts, today, onSave }: Props) {
     <section className="finance-panel finance-contacts" aria-labelledby="contacts-title">
       <header className="finance-panel-header">
         <h2 id="contacts-title"><MessageCircle size={19} aria-hidden="true" /> Próximos contatos</h2>
+        {help}
       </header>
       {upcoming.length ? (
         <ul className="finance-contact-list">

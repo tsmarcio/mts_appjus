@@ -12,12 +12,13 @@ export type CalculationLine = {
 
 export type Calculation = {
   title: string
-  period: string
-  total: number
-  lines: CalculationLine[]
+  explanation: string
+  period?: string
+  total?: number
+  lines?: CalculationLine[]
 }
 
-export function DashboardCalculation({ title, period, total, lines, onClose }: Calculation & { onClose: () => void }) {
+export function DashboardCalculation({ title, explanation, period, total, lines = [], onClose }: Calculation & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const groups = new Map<string, CalculationLine[]>()
   for (const line of lines) {
@@ -32,18 +33,26 @@ export function DashboardCalculation({ title, period, total, lines, onClose }: C
     if (current && !current.open) current.showModal()
   }, [])
 
+  function closeCalculation() {
+    dialog.current?.close()
+    onClose()
+  }
+
   return (
     <dialog className="finance-calculation-dialog" aria-labelledby="finance-calculation-title" onClose={onClose} ref={dialog}>
       <header>
         <div>
           <h2 id="finance-calculation-title">{title}</h2>
-          <p>{period}</p>
+          {period ? <p>{period}</p> : null}
         </div>
-        <button className="icon-button" aria-label="Fechar cálculo" type="button" onClick={() => dialog.current?.close()}>
+        <button className="icon-button" aria-label="Fechar cálculo" type="button" onClick={closeCalculation}>
           <X size={17} aria-hidden="true" />
         </button>
       </header>
-      <div className="finance-calculation-total"><span>Total</span><strong>{money(total)}</strong></div>
+      <p className="finance-calculation-explanation">{explanation}</p>
+      {total === undefined ? null : (
+        <div className="finance-calculation-total"><span>Total</span><strong>{money(total)}</strong></div>
+      )}
       {lines.length ? (
         <ul className="finance-calculation-list">
           {[...groups.values()].sort((a, b) => a[0].contract.client.localeCompare(b[0].contract.client, 'pt-BR')).map((items) => {
@@ -64,7 +73,7 @@ export function DashboardCalculation({ title, period, total, lines, onClose }: C
                     <ul className="finance-calculation-payments">
                       {[...items].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).map((item) => (
                         <li className="finance-calculation-row" key={item.id}>
-                          <span>{item.date ? displayDate(item.date) : item.note}</span><span>{money(item.cents)}</span>
+                          <span>{[item.date && displayDate(item.date), item.note].filter(Boolean).join(' · ')}</span><span>{money(item.cents)}</span>
                         </li>
                       ))}
                     </ul>
@@ -74,7 +83,7 @@ export function DashboardCalculation({ title, period, total, lines, onClose }: C
             )
           })}
         </ul>
-      ) : <p>Nenhum valor neste período.</p>}
+      ) : total === undefined ? null : <p>Nenhum valor neste período.</p>}
     </dialog>
   )
 }

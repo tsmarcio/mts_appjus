@@ -52,6 +52,7 @@
 }
 
 .finance-kpi {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 7px;
@@ -200,19 +201,26 @@
 .finance-contacts .finance-contact-feedback { color: #efd184; }
 
 .finance-calculation-button {
-  justify-self: start;
-  min-height: 28px;
-  padding: 2px 0;
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
   border: 0;
-  background: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--tone, #efd184);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 750;
   cursor: pointer;
 }
 
-.finance-calculation-button:hover { text-decoration: underline; }
+.finance-kpi .finance-calculation-button {
+  position: absolute;
+  inset-block-start: clamp(12px, 2vw, 20px);
+  inset-inline-end: clamp(12px, 2vw, 20px);
+}
+
+.finance-calculation-button:hover { background: var(--surface-soft); }
 
 .finance-wallet-actions {
   display: flex;
@@ -250,6 +258,7 @@
 .finance-calculation-dialog header button { flex-shrink: 0; }
 .finance-calculation-dialog p,
 .finance-calculation-dialog small { color: #a8b7c4; font-size: 11px; }
+.finance-calculation-dialog .finance-calculation-explanation { margin-top: 12px; font-size: 13px; line-height: 1.5; }
 .finance-calculation-total { margin-top: 9px; padding-block: 7px; border-bottom: 1px solid var(--line); }
 .finance-calculation-total strong { color: #efd184; }
 
@@ -277,10 +286,10 @@
 
 .finance-panel-header {
   justify-content: space-between;
-  flex-wrap: wrap;
 }
 
 .finance-panel-header h2 {
+  min-width: 0;
   font-size: 15px;
 }
 

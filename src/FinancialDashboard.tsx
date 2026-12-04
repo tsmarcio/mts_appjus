@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowRight, CalendarClock, CalendarRange, ChartNoAxesCombined, CircleHelp, Wallet } from 'lucide-react'
 import { dashboardMetrics, dashboardRange, previousDashboardMonth, receivedInterestCalendar } from './dashboardMetrics'
 import { ContractContacts } from './UpcomingContacts'
 import { DashboardCalculation } from './DashboardCalculation'
@@ -13,15 +13,27 @@ const calculationTitles = {
   provision: 'Juros a receber no mês',
   annual: 'Juros no ano',
   accumulated: 'Juros acumulados',
+  chart: 'Juros recebidos mês a mês',
   portfolio: 'Carteira de contratos',
+  contacts: 'Próximos contatos',
 }
 type CalculationKey = keyof typeof calculationTitles
+
+const calculationExplanations: Record<CalculationKey, string> = {
+  entries: 'Soma a parte de juros dos recebimentos registrados para o mês selecionado. A devolução do principal fica fora dessa soma.',
+  provision: 'Soma os juros ainda a receber nos vencimentos do mês atual, dentro do prazo dos contratos ativos. Para cada contrato, calcula o saldo do principal × a taxa mensal e desconta os juros já recebidos naquele mês. Se o resultado for negativo, considera R$ 0,00.',
+  annual: 'Soma os juros recebidos em todos os meses do ano selecionado. No ano atual, entram os pagamentos registrados até hoje.',
+  accumulated: 'Soma todos os juros recebidos e registrados desde o início da base até hoje, inclusive de contratos encerrados. O filtro de ano não altera esse total.',
+  chart: 'Cada barra soma a parte de juros dos recebimentos registrados para aquele mês do ano selecionado. Ao selecionar uma barra, esta ajuda detalha os recebimentos daquele mês.',
+  portfolio: 'Soma o principal que ainda falta devolver nos contratos em aberto iniciados até hoje. De cada valor emprestado, subtrai o principal já devolvido. Ao selecionar um contrato, mostra apenas o saldo dele.',
+  contacts: 'A agenda lista os vencimentos de juros pendentes dos contratos ativos e os retornos combinados de contratos em aberto. Considera hoje e os seis dias seguintes, além dos retornos em atraso, e ordena pela data mais próxima de contato.',
+}
 
 function CalculationButton({ metric, onClick }: { metric: CalculationKey; onClick: (key: CalculationKey) => void }) {
   return (
     <button className="finance-calculation-button" type="button" aria-haspopup="dialog"
-      aria-label={`Ver cálculo — ${calculationTitles[metric]}`} onClick={() => onClick(metric)}>
-      Ver cálculo
+      aria-label={`Como funciona: ${calculationTitles[metric]}`} onClick={() => onClick(metric)}>
+      <CircleHelp size={16} aria-hidden="true" />
     </button>
   )
 }
@@ -60,7 +72,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
   const selectedBucket = calendar.find(({ key }) => key === selectedPeriod)
   const maxCents = Math.max(...calendar.map(({ received }) => received), 1)
 
-  function getCalculation(key: CalculationKey): Calculation {
+  function getCalculation(key: CalculationKey): Omit<Calculation, 'explanation'> {
     const title = calculationTitles[key]
     const receivedLines = (include?: (month: string) => boolean): CalculationLine[] => current.interestReceipts
       .filter(({ receipt }) => !include || include(receipt.month))
@@ -95,6 +107,13 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
           total: current.accumulatedInterest,
           lines: receivedLines(),
         }
+      case 'chart':
+        return {
+          title,
+          period: selectedBucket?.description ?? year,
+          total: selectedBucket?.received ?? annualReceived,
+          lines: receivedLines((month) => selectedBucket ? month === selectedBucket.key : month.startsWith(year + '-')),
+        }
       case 'portfolio':
         return {
           title,
@@ -107,6 +126,8 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
               note: `${money(contract.principalCents)} emprestados − ${money(contract.principalCents - contract.principal)} devolvidos`,
             })),
         }
+      case 'contacts':
+        return { title }
     }
   }
 
@@ -165,6 +186,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
         <section className="finance-panel" aria-labelledby="receivables-title">
           <header className="finance-panel-header">
             <h2 id="receivables-title"><ChartNoAxesCombined size={19} aria-hidden="true" /> {'Juros recebidos mês a mês em ' + year}</h2>
+            <CalculationButton metric="chart" onClick={setCalculationKey} />
           </header>
           <div className="finance-chart-total" aria-live="polite">
             <span>{selectedBucket ? selectedBucket.description + ' · ' + money(selectedBucket.received) : 'Selecione um mês.'}</span>
@@ -192,6 +214,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
           <section className="finance-panel" aria-labelledby="portfolio-title">
             <header className="finance-panel-header">
               <h2 id="portfolio-title"><Wallet size={19} aria-hidden="true" /> Carteira de contratos</h2>
+              <CalculationButton metric="portfolio" onClick={setCalculationKey} />
             </header>
             <div className="finance-chart-total">
               <strong>{money(principal)}</strong>
@@ -204,14 +227,15 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
               </select>
             </div>
             <div className="finance-wallet-actions">
-              <CalculationButton metric="portfolio" onClick={setCalculationKey} />
               <a className="finance-contract-link" href="#contratos">Ver contratos <ArrowRight size={15} aria-hidden="true" /></a>
             </div>
           </section>
-          <ContractContacts contracts={open} today={today} onSave={onSaveContact} />
+          <ContractContacts contracts={open} today={today} onSave={onSaveContact}
+            help={<CalculationButton metric="contacts" onClick={setCalculationKey} />} />
         </div>
       </div>
-      {calculationKey ? <DashboardCalculation {...getCalculation(calculationKey)} onClose={() => setCalculationKey(null)} /> : null}
+      {calculationKey ? <DashboardCalculation {...getCalculation(calculationKey)}
+        explanation={calculationExplanations[calculationKey]} onClose={() => setCalculationKey(null)} /> : null}
     </section>
   )
 }
