@@ -16,7 +16,6 @@ import {
 } from 'lucide-react'
 import './App.css'
 import './ContractsWorkspace.css'
-import { ContractPagination } from './ContractPagination'
 import { ContractReceiptsDialog } from './ContractReceiptsDialog'
 import { ContractReport } from './ContractReport'
 import { contractFinancials, createLocalInterestReceipts, formatReceiptCents, formatReceiptDay, monthlyPaymentDates, normalizeReceipt, parseReceiptValue, paymentCalendar, planPaymentCorrection, remainingPrincipal, sumReceipts, validatePayment } from './contractReceipts'
@@ -561,7 +560,6 @@ function App() {
   const [query, setQuery] = useState('')
   const [serverQuery, setServerQuery] = useState('')
   const [contractTab, setContractTab] = useState<ContractStatus | 'all'>('active')
-  const [requestedPage, setCurrentPage] = useState(1)
   const [serverPage, setServerPage] = useState<ContractPage | null>(null)
   const [loadingContractPage, setLoadingContractPage] = useState(false)
   const [receiptsContractId, setReceiptsContractId] = useState<string | null>(null)
@@ -724,7 +722,7 @@ function App() {
     return () => listener.subscription.unsubscribe()
   }, [])
 
-  const usesServerPagination = isSupabaseConfigured && workspaceView.id === 'contratos'
+  const usesServerContractList = isSupabaseConfigured && workspaceView.id === 'contratos'
 
   useEffect(() => {
     if (!isSupabaseConfigured) return
@@ -737,28 +735,46 @@ function App() {
     async function loadSupabaseContracts() {
       if (!isSupabaseConfigured || !supabase || !session || !tenant) return
 
-      if (usesServerPagination) {
+      if (usesServerContractList) {
+        const client = supabase
         setLoadingContractPage(true)
-        const { data, error } = await supabase.rpc('list_contract_page', {
-          p_tenant_id: tenant.id,
-          p_page: requestedPage,
-          p_tab: contractTab,
-          p_date_mode: 'all',
-          p_date: '',
-          p_search: serverQuery,
-        }).abortSignal(request.signal)
+        const loadPage = async (page: number) => {
+          const { data, error } = await client.rpc('list_contract_page', {
+            p_tenant_id: tenant.id,
+            p_page: page,
+            p_tab: contractTab,
+            p_date_mode: 'all',
+            p_date: '',
+            p_search: serverQuery,
+          }).abortSignal(request.signal)
+          const result = data as ContractPage | null
+          return !error && result?.page === page && Array.isArray(result.rows) ? result : null
+        }
+        const firstPage = await loadPage(1)
+        const rows = new Map(firstPage?.rows.map((row) => [row.id, row]))
+        let loaded = Boolean(firstPage)
+        const totalPages = Math.ceil((firstPage?.total ?? 0) / contractsPerPage)
+        const batchSize = 4
+        for (let page = 2; loaded && !request.signal.aborted && page <= totalPages; page += batchSize) {
+          const pages = await Promise.all(Array.from(
+            { length: Math.min(batchSize, totalPages - page + 1) },
+            (_, index) => loadPage(page + index),
+          ))
+          loaded = pages.every((result) => result !== null)
+          for (const result of pages) {
+            for (const row of result?.rows ?? []) rows.set(row.id, row)
+          }
+        }
         if (request.signal.aborted) return
-
-        const result = data as ContractPage | null
         setLoadingContractPage(false)
-        if (error || !result || !Array.isArray(result.rows)) {
-          setSystemMessage('Não foi possível carregar a página de contratos.')
+        if (!loaded) {
+          setSystemMessage('Não foi possível carregar os contratos.')
           setServerPage(null)
           setContracts([])
           return
         }
-        setServerPage(result)
-        setContracts(result.rows.map(mapOperation))
+        setServerPage(firstPage)
+        setContracts(Array.from(rows.values(), mapOperation))
         return
       }
 
@@ -792,14 +808,14 @@ function App() {
 
     void loadSupabaseContracts()
     return () => request.abort()
-  }, [session, tenant, contractsRevision, workspaceView.id, usesServerPagination, requestedPage, contractTab, serverQuery])
+  }, [session, tenant, contractsRevision, workspaceView.id, usesServerContractList, contractTab, serverQuery])
 
   useEffect(() => {
     if (workspaceView.id === 'liberacao') void loadPendingAccess()
   }, [loadPendingAccess, workspaceView.id])
 
   const filteredContracts = useMemo(() => {
-    if (usesServerPagination) return contracts
+    if (usesServerContractList) return contracts
     const normalizedQuery = query.trim().toLowerCase()
     const contractsByStatus = contractTab === 'all' ? contracts : contracts.filter((contract) => contract.status === contractTab)
 
@@ -825,29 +841,17 @@ function App() {
         .toLowerCase()
         .includes(normalizedQuery),
     )
-  }, [contractTab, contracts, query, usesServerPagination])
+  }, [contractTab, contracts, query, usesServerContractList])
 
-  const matchingCount = usesServerPagination ? serverPage?.total ?? 0 : filteredContracts.length
-  const baseCount = usesServerPagination ? serverPage?.counts.all ?? 0 : contracts.length
-  const totalPages = Math.max(1, Math.ceil(matchingCount / contractsPerPage))
-  const currentPage = usesServerPagination ? serverPage?.page ?? 1 : Math.min(requestedPage, totalPages)
-
-  useEffect(() => {
-    if (!usesServerPagination) setCurrentPage((page) => Math.min(page, totalPages))
-  }, [totalPages, usesServerPagination])
-
-  const pagedContracts = usesServerPagination ? filteredContracts : filteredContracts.slice((currentPage - 1) * contractsPerPage, currentPage * contractsPerPage)
-  const pageSearch = usesServerPagination ? serverQuery : query
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [contractTab, pageSearch])
+  const matchingCount = usesServerContractList ? serverPage?.total ?? 0 : filteredContracts.length
+  const baseCount = usesServerContractList ? serverPage?.counts.all ?? 0 : contracts.length
 
   function persistContracts(nextContracts: Contract[], message = 'Alteracoes salvas no sistema.') {
     setContracts(nextContracts)
     if (!isSupabaseConfigured) {
       window.localStorage.setItem(storageKey, JSON.stringify(nextContracts))
     }
-    if (usesServerPagination) setContractsRevision((current) => current + 1)
+    if (usesServerContractList) setContractsRevision((current) => current + 1)
     setSystemMessage(message)
   }
 
@@ -1341,7 +1345,6 @@ function App() {
     closeContractEdit()
     if (edited.status !== original.status) {
       setContractTab(edited.status)
-      setCurrentPage(1)
     }
   }
 
@@ -1496,7 +1499,6 @@ function App() {
     }
 
     setContractTab(initialSettlement || initialClosure ? 'closed' : nextContract.status)
-    setCurrentPage(1)
     setQuery('')
     setForm(emptyForm)
     setInitialSettlement(null)
@@ -1628,7 +1630,6 @@ function App() {
       ],
     } : item), date ? 'Contrato encerrado sem pagamento.' : 'Contrato reativado.')
     setContractTab(status)
-    setCurrentPage(1)
   }
 
   async function removeContract(contract: Contract) {
@@ -1705,7 +1706,6 @@ function App() {
       closeContractEdit()
       setContractTab('active')
       setQuery('')
-      setCurrentPage(1)
     } catch {
       setSystemMessage('Não foi possível confirmar a exclusão. Atualize a lista antes de tentar novamente.')
     } finally {
@@ -1956,7 +1956,7 @@ function App() {
                       { label: 'Encerrados', value: 'closed' as ContractStatus },
                     ] as const).map((tab) => {
                       const count =
-                        usesServerPagination ? serverPage?.counts[tab.value] ?? 0
+                        usesServerContractList ? serverPage?.counts[tab.value] ?? 0
                           : tab.value === 'all' ? contracts.length : contracts.filter((contract) => contract.status === tab.value).length
                       return (
                         <button
@@ -1972,10 +1972,10 @@ function App() {
                       )
                     })}
                   </div>
-                  {usesServerPagination && (loadingContractPage || !serverPage) ? (
-                    <div className="empty-state"><strong>{loadingContractPage ? 'Carregando contratos…' : 'Página de contratos indisponível'}</strong></div>
-                  ) : pagedContracts.length > 0 ? (
-                    pagedContracts.map((contract) => {
+                  {usesServerContractList && (loadingContractPage || !serverPage) ? (
+                    <div className="empty-state"><strong>{loadingContractPage ? 'Carregando contratos…' : 'Lista de contratos indisponível'}</strong></div>
+                  ) : filteredContracts.length > 0 ? (
+                    filteredContracts.map((contract) => {
                       const reminderUrl = contract.status === 'closed' ? null : getDebtReminderUrl(contract)
                       const amounts = contractFinancials(getReceiptTerms(contract))
                       return (
@@ -2086,10 +2086,9 @@ function App() {
                   {contractTab === 'closed' && matchingCount > 0 && !loadingContractPage ? (
                     <div className="contracts-total">
                       <span>Total pago no filtro</span>
-                      <strong>{formatReceiptCents(usesServerPagination ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap(({ receipts }) => receipts)).totalCents)}</strong>
+                      <strong>{formatReceiptCents(usesServerContractList ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap(({ receipts }) => receipts)).totalCents)}</strong>
                     </div>
                   ) : null}
-                  <ContractPagination page={currentPage} total={totalPages} onPageChange={setCurrentPage} />
                 </div>
               </article>
 

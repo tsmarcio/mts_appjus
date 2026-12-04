@@ -36,17 +36,7 @@ export function FormField({ id, label, example, error, children, wide }: {
   }, [exampleOpen])
 
   return (
-    <div
-      className={wide ? 'form-field form-field-wide' : 'form-field'}
-      onPointerEnter={(event) => {
-        if (example && event.pointerType === 'mouse') setExampleOpen(true)
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === 'mouse' && !helpRef.current?.querySelector(':focus-visible')) {
-          setExampleOpen(false)
-        }
-      }}
-    >
+    <div className={wide ? 'form-field form-field-wide' : 'form-field'}>
       <div className="form-field-heading">
         <label htmlFor={id}>{label}</label>
         {example ? (
@@ -57,20 +47,15 @@ export function FormField({ id, label, example, error, children, wide }: {
               aria-expanded={exampleOpen}
               aria-label={`Exemplo para ${label}`}
               onBlur={() => setExampleOpen(false)}
-              onClick={() => setExampleOpen(true)}
-              onFocus={(event) => {
-                if (event.currentTarget.matches(':focus-visible')) setExampleOpen(true)
-              }}
+              onClick={() => setExampleOpen((open) => !open)}
               type="button"
             >
               <CircleHelp size={15} aria-hidden="true" />
             </button>
-            <span className="field-example" hidden={!exampleOpen} id={`${id}-example`} role="tooltip">
-              {example}
-            </span>
           </span>
         ) : null}
       </div>
+      {example ? <small className="field-example" hidden={!exampleOpen} id={`${id}-example`}>{example}</small> : null}
       {children}
       {error ? <small className="field-error" id={`${id}-error`}>{error}</small> : null}
     </div>

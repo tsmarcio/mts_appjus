@@ -1,5 +1,4 @@
 .form-field {
-  position: relative;
   display: grid;
   align-content: start;
   min-width: 0;
@@ -47,17 +46,7 @@
 }
 
 .field-example {
-  position: absolute;
-  z-index: 2;
-  inset-block-end: 100%;
-  inset-inline-end: 0;
-  width: min(100%, 18rem);
-  padding: 8px 10px;
-  border: 1px solid var(--brand-700);
-  border-radius: 7px;
-  background: var(--surface-soft);
   color: var(--ink-700);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
   font-size: 12px;
   line-height: 1.4;
 }
