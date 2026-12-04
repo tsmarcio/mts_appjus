@@ -39,7 +39,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
 
   const currentMonth = today.slice(0, 7)
   const currentYear = today.slice(0, 4)
-  const previousMonth = previousDashboardMonth(today)
+  const preferredEntryMonth = selectedEntryMonth || previousDashboardMonth(today).slice(5)
   const monthRange = dashboardRange('month', currentMonth, today)
   const yearRange = dashboardRange('year', selectedYear ?? currentYear, today)
   const year = yearRange.start.slice(0, 4)
@@ -47,8 +47,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
   const calendar = receivedInterestCalendar(current.receivedByMonth, year)
   const annualReceived = calendar.reduce((sum, bucket) => sum + bucket.received, 0)
   const entryMonths = calendar.filter(({ key }) => key <= currentMonth)
-  const entryMonth = entryMonths.find(({ key }) => key === `${year}-${selectedEntryMonth}`)
-    ?? entryMonths.find(({ key }) => key === previousMonth)
+  const entryMonth = entryMonths.find(({ key }) => key === `${year}-${preferredEntryMonth}`)
     ?? entryMonths[entryMonths.length - 1]
 
   const open = useMemo(() => contracts.filter(({ status, startDate }) => status !== 'closed' && (!startDate || startDate <= today))
