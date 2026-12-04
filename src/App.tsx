@@ -1946,32 +1946,32 @@ function App() {
                   />
                 </label>
 
-                <div className="contract-list">
-                  <div className="contract-tabs" aria-label="Filtrar contratos por status">
-                    {([
-                      { label: 'Todos', value: 'all' },
-                      { label: 'Ativos', value: 'active' as ContractStatus },
-                      { label: 'Pausados', value: 'paused' as ContractStatus },
-                      { label: 'Inadimplentes', value: 'overdue' as ContractStatus },
-                      { label: 'Encerrados', value: 'closed' as ContractStatus },
-                    ] as const).map((tab) => {
-                      const count =
-                        usesServerContractList ? serverPage?.counts[tab.value] ?? 0
-                          : tab.value === 'all' ? contracts.length : contracts.filter((contract) => contract.status === tab.value).length
-                      return (
-                        <button
-                          className={contractTab === tab.value ? 'active' : undefined}
-                          aria-pressed={contractTab === tab.value}
-                          key={tab.value}
-                          onClick={() => setContractTab(tab.value)}
-                          type="button"
-                        >
-                          {tab.label}
-                          <span>{count}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                <div className="contract-tabs" aria-label="Filtrar contratos por status">
+                  {([
+                    { label: 'Todos', value: 'all' },
+                    { label: 'Ativos', value: 'active' as ContractStatus },
+                    { label: 'Pausados', value: 'paused' as ContractStatus },
+                    { label: 'Inadimplentes', value: 'overdue' as ContractStatus },
+                    { label: 'Encerrados', value: 'closed' as ContractStatus },
+                  ] as const).map((tab) => {
+                    const count =
+                      usesServerContractList ? serverPage?.counts[tab.value] ?? 0
+                        : tab.value === 'all' ? contracts.length : contracts.filter((contract) => contract.status === tab.value).length
+                    return (
+                      <button
+                        className={contractTab === tab.value ? 'active' : undefined}
+                        aria-pressed={contractTab === tab.value}
+                        key={tab.value}
+                        onClick={() => setContractTab(tab.value)}
+                        type="button"
+                      >
+                        {tab.label}
+                        <span>{count}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div aria-label="Lista de contratos" className="contract-list" key={contractTab} role="region" tabIndex={0}>
                   {usesServerContractList && (loadingContractPage || !serverPage) ? (
                     <div className="empty-state"><strong>{loadingContractPage ? 'Carregando contratos…' : 'Lista de contratos indisponível'}</strong></div>
                   ) : filteredContracts.length > 0 ? (
@@ -2083,13 +2083,13 @@ function App() {
                       <strong>{baseCount ? 'Nenhum contrato para este filtro' : 'Nenhum contrato cadastrado'}</strong>
                     </div>
                   )}
-                  {contractTab === 'closed' && matchingCount > 0 && !loadingContractPage ? (
-                    <div className="contracts-total">
-                      <span>Total pago no filtro</span>
-                      <strong>{formatReceiptCents(usesServerContractList ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap(({ receipts }) => receipts)).totalCents)}</strong>
-                    </div>
-                  ) : null}
                 </div>
+                {contractTab === 'closed' && matchingCount > 0 && !loadingContractPage ? (
+                  <div className="contracts-total">
+                    <span>Total pago no filtro</span>
+                    <strong>{formatReceiptCents(usesServerContractList ? serverPage?.closed_paid_cents ?? 0 : sumReceipts(filteredContracts.flatMap(({ receipts }) => receipts)).totalCents)}</strong>
+                  </div>
+                ) : null}
               </article>
 
               <article className="panel intake-panel" aria-labelledby="new-contract-heading">
