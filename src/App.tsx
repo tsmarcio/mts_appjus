@@ -182,7 +182,8 @@ const emptyAuthForm: AuthForm = {
 }
 
 const storageKey = 'mts-appjus-contracts-v2'
-const contractsPerPage = 5
+const contractsPerPage = 6
+const contractRpcPageSize = 5
 const contractStatusLabels: Record<ContractStatus, string> = {
   active: 'Ativo',
   paused: 'Pausado',
@@ -738,27 +739,49 @@ function App() {
       if (!isSupabaseConfigured || !supabase || !session || !tenant) return
 
       if (usesServerPagination) {
+        const client = supabase
         setLoadingContractPage(true)
-        const { data, error } = await supabase.rpc('list_contract_page', {
-          p_tenant_id: tenant.id,
-          p_page: requestedPage,
-          p_tab: contractTab,
-          p_date_mode: 'all',
-          p_date: '',
-          p_search: serverQuery,
-        }).abortSignal(request.signal)
+        const loadPage = async (page: number) => {
+          const { data, error } = await client.rpc('list_contract_page', {
+            p_tenant_id: tenant.id,
+            p_page: page,
+            p_tab: contractTab,
+            p_date_mode: 'all',
+            p_date: '',
+            p_search: serverQuery,
+          }).abortSignal(request.signal)
+          const result = data as ContractPage | null
+          return !error && result && Array.isArray(result.rows) ? result : null
+        }
+        const rpcPageAt = (offset: number) => Math.floor(offset / contractRpcPageSize) + 1
+        const initialPage = await loadPage(rpcPageAt((requestedPage - 1) * contractsPerPage))
         if (request.signal.aborted) return
 
-        const result = data as ContractPage | null
+        const total = initialPage?.total ?? 0
+        const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / contractsPerPage)))
+        const offset = (page - 1) * contractsPerPage
+        const count = Math.min(contractsPerPage, total - offset)
+        const first = rpcPageAt(offset)
+        const last = count ? rpcPageAt(offset + count - 1) : first
+        const requiredPages = initialPage ? await Promise.all(
+          Array.from({ length: last - first + 1 }, (_, index) => {
+            const rpcPage = first + index
+            return rpcPage === initialPage.page ? initialPage : loadPage(rpcPage)
+          }),
+        ) : []
+        if (request.signal.aborted) return
+
         setLoadingContractPage(false)
-        if (error || !result || !Array.isArray(result.rows)) {
+        const start = offset % contractRpcPageSize
+        const rows = requiredPages.flatMap((result) => result?.rows ?? []).slice(start, start + count)
+        if (!initialPage || rows.length !== count || requiredPages.some((result, index) => result?.page !== first + index)) {
           setSystemMessage('Não foi possível carregar a página de contratos.')
           setServerPage(null)
           setContracts([])
           return
         }
-        setServerPage(result)
-        setContracts(result.rows.map(mapOperation))
+        setServerPage({ ...initialPage, page, rows })
+        setContracts(rows.map(mapOperation))
         return
       }
 

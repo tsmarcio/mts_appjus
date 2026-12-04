@@ -81,7 +81,6 @@
 
 .contract-pagination {
   width: 100%;
-  margin-top: auto;
   border-top: 1px solid var(--line);
   padding: 8px 0 0;
 }
