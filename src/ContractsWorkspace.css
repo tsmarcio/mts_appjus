@@ -14,32 +14,15 @@
   min-height: 0;
 }
 
-.contracts-split .contract-tabs {
-  flex: none;
-  margin-bottom: 6px;
-}
-
 .contracts-split .contract-list {
   flex: 1 1 auto;
-  align-content: start;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 3px;
-}
-
-.contracts-split .contract-list:focus-visible {
-  outline: 2px solid var(--brand-500);
-  outline-offset: -2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .contracts-split .contracts-total {
   margin-top: 6px;
-}
-
-@media (width > 900px) {
-  .contracts-split > .contracts-panel {
-    contain: size;
-  }
 }
 
 .contracts-split .panel-heading,
@@ -94,6 +77,52 @@
 .contracts-split .date-filter-summary {
   display: flex;
   flex-wrap: wrap;
+}
+
+.contract-pagination {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 8px 0 0;
+}
+
+.contract-pagination ol,
+.contract-pagination li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.contract-pagination ol {
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contract-pagination button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-700);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.contract-pagination button:hover,
+.contract-pagination button[aria-current='page'] {
+  border-color: var(--brand-700);
+  background: #40351e;
+  color: var(--brand-100);
+}
+
+.contract-pagination button:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
 }
 
 .contracts-split .intake-form fieldset {
@@ -157,8 +186,8 @@
 .contracts-split .contract-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto);
   grid-template-areas: 'client client' 'financials financials' 'status actions';
-  gap: 3px 8px;
-  padding: 5px 8px;
+  gap: 5px 10px;
+  padding: 8px 10px;
 }
 
 .contracts-split .contract-row > .contract-identity {
@@ -274,10 +303,6 @@
 @media (max-width: 900px) {
   .contracts-split {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .contracts-split .contract-list {
-    max-height: 60svh;
   }
 
   .workspace-page .new-contract-shortcut {
