@@ -175,14 +175,22 @@
 }
 
 .contracts-split .contract-row {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
   grid-template-areas: 'client client' 'financials financials' 'status actions';
-  gap: 4px 9px;
-  padding: 7px 9px;
+  gap: 3px 8px;
+  padding: 5px 8px;
 }
 
-.contract-identity {
+.contracts-split .contract-row > .contract-identity {
   grid-area: client;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 8px;
+}
+
+.contract-identity .client-details-button {
+  padding-block: 1px;
 }
 
 .contracts-split .contract-terms {
@@ -207,13 +215,13 @@
   grid-area: financials;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px 9px;
-  margin: 3px 0;
+  gap: 3px 8px;
+  margin: 0;
 }
 
 .contracts-split .contract-money {
   display: grid;
-  gap: 1px;
+  gap: 0;
   font-size: clamp(11px, 2.8vw, 14px);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -270,9 +278,16 @@
   content: none;
 }
 
-@container (width >= 620px) {
+@container (width >= 500px) {
   .contract-financials {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 700px) {
+  .contracts-split .contract-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.4fr) auto;
+    grid-template-areas: 'client status actions' 'financials financials financials';
   }
 }
 
