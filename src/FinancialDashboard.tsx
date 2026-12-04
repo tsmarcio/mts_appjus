@@ -5,10 +5,9 @@ import { ContractContacts } from './UpcomingContacts'
 import { DashboardCalculation } from './DashboardCalculation'
 import type { Calculation, CalculationLine } from './DashboardCalculation'
 import type { ContactContract, ContactDates } from './contractContacts'
-import { formatReceiptCents as money, formatReceiptDay, formatReceiptMonth, remainingPrincipal } from './contractReceipts'
+import { formatReceiptCents as money, formatReceiptDay, remainingPrincipal } from './contractReceipts'
 import './Dashboard.css'
 
-type AccumulationPeriod = 'all' | 'month' | 'year'
 const calculationTitles = {
   entries: 'Entradas de juros',
   provision: 'Juros a receber no mês',
@@ -33,8 +32,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
   onSaveContact: (id: string, dates: ContactDates) => Promise<string | undefined>
 }) {
   const [selectedYear, setSelectedYear] = useState<string | null>(null)
-  const [accumulationPeriod, setAccumulationPeriod] = useState<AccumulationPeriod>('all')
-  const [accumulationMonth, setAccumulationMonth] = useState<string | null>(null)
+  const [selectedEntryMonth, setSelectedEntryMonth] = useState('')
   const [contractId, setContractId] = useState('')
   const [selectedPeriod, setSelectedPeriod] = useState('')
   const [calculationKey, setCalculationKey] = useState<CalculationKey | null>(null)
@@ -45,17 +43,13 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
   const monthRange = dashboardRange('month', currentMonth, today)
   const yearRange = dashboardRange('year', selectedYear ?? currentYear, today)
   const year = yearRange.start.slice(0, 4)
-  const accumulationRange = dashboardRange(accumulationPeriod,
-    accumulationPeriod === 'month' ? accumulationMonth ?? currentMonth : year, today)
-
   const current = useMemo(() => dashboardMetrics(contracts, 'all', '', today, true), [contracts, today])
   const calendar = receivedInterestCalendar(current.receivedByMonth, year)
   const annualReceived = calendar.reduce((sum, bucket) => sum + bucket.received, 0)
-  const entryInterest = current.receivedByMonth.get(previousMonth) ?? 0
-  let accumulated = 0
-  for (const [month, interest] of current.receivedByMonth) {
-    if (month <= accumulationRange.reference.slice(0, 7)) accumulated += interest
-  }
+  const entryMonths = calendar.filter(({ key }) => key <= currentMonth)
+  const entryMonth = entryMonths.find(({ key }) => key === `${year}-${selectedEntryMonth}`)
+    ?? entryMonths.find(({ key }) => key === previousMonth)
+    ?? entryMonths[entryMonths.length - 1]
 
   const open = useMemo(() => contracts.filter(({ status, startDate }) => status !== 'closed' && (!startDate || startDate <= today))
     .map((contract) => ({
@@ -69,15 +63,15 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
 
   function getCalculation(key: CalculationKey): Calculation {
     const title = calculationTitles[key]
-    const receivedLines = (include: (month: string) => boolean): CalculationLine[] => current.interestReceipts
-      .filter(({ receipt }) => include(receipt.month))
+    const receivedLines = (include?: (month: string) => boolean): CalculationLine[] => current.interestReceipts
+      .filter(({ receipt }) => !include || include(receipt.month))
       .map(({ contract, receipt }) => ({
         id: receipt.id, contract, cents: receipt.interestCents, date: receipt.date ?? receipt.month,
       }))
 
     switch (key) {
       case 'entries':
-        return { title, period: formatReceiptMonth(previousMonth), total: entryInterest, lines: receivedLines((month) => month === previousMonth) }
+        return { title, period: entryMonth.description, total: entryMonth.received, lines: receivedLines((month) => month === entryMonth.key) }
       case 'provision':
         return {
           title,
@@ -98,9 +92,9 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
       case 'accumulated':
         return {
           title,
-          period: `Desde o início até ${formatReceiptDay(accumulationRange.reference)}`,
-          total: accumulated,
-          lines: receivedLines((month) => month <= accumulationRange.reference.slice(0, 7)),
+          period: `Desde o início até ${formatReceiptDay(today)}`,
+          total: current.accumulatedInterest,
+          lines: receivedLines(),
         }
       case 'portfolio':
         return {
@@ -132,8 +126,15 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
         <article className="finance-kpi finance-mint">
           <div className="finance-icon"><ArrowDownLeft size={20} aria-hidden="true" /></div>
           <h2>Entradas de juros</h2>
-          <strong>{money(entryInterest)}</strong>
-          <span>{formatReceiptMonth(previousMonth)}</span>
+          <strong aria-live="polite">{money(entryMonth.received)}</strong>
+          <div className="finance-card-filter">
+            <select aria-label="Mês das entradas de juros" value={entryMonth.key.slice(5)}
+              onChange={(event) => setSelectedEntryMonth(event.target.value)}>
+              {entryMonths.map(({ key, description }) => (
+                <option key={key} value={key.slice(5)}>{description}</option>
+              ))}
+            </select>
+          </div>
           <CalculationButton metric="entries" onClick={setCalculationKey} />
         </article>
 
@@ -156,20 +157,7 @@ export function FinancialDashboard({ contracts, today, onSaveContact }: {
         <article className="finance-kpi finance-gold">
           <div className="finance-icon"><Wallet size={20} aria-hidden="true" /></div>
           <h2>Juros acumulados</h2>
-          <strong>{money(accumulated)}</strong>
-          <div className="finance-card-filter">
-            <select aria-label="Período dos juros acumulados" value={accumulationPeriod}
-              onChange={(event) => setAccumulationPeriod(event.target.value as AccumulationPeriod)}>
-              <option value="all">Total</option>
-              <option value="month">Mês</option>
-              <option value="year">Ano</option>
-            </select>
-            {accumulationPeriod === 'month' ? (
-              <input aria-label="Mês final dos juros acumulados" className="finance-period-input" max={currentMonth}
-                onChange={(event) => setAccumulationMonth(event.target.value || null)} type="month" value={accumulationMonth ?? currentMonth} />
-            ) : null}
-            {accumulationPeriod !== 'all' ? <span>Até {formatReceiptDay(accumulationRange.reference)}</span> : null}
-          </div>
+          <strong>{money(current.accumulatedInterest)}</strong>
           <CalculationButton metric="accumulated" onClick={setCalculationKey} />
         </article>
       </div>
